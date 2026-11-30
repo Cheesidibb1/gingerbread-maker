@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gingerbread Maker</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="sidebar">
+        <header class="brand">
+          <h1>Gingerbread Maker</h1>
+          <p>Turn a real building or a 3D model into a gingerbread house.</p>
+        </header>
+
+        <section class="step" id="step-source">
+          <h2><span class="num">1</span> Choose a building</h2>
+          <div class="tabs" role="tablist">
+            <button role="tab" class="tab active" data-tab="address">Address</button>
+            <button role="tab" class="tab" data-tab="file">3D file</button>
+            <button role="tab" class="tab" data-tab="template">Simple house</button>
+          </div>
+
+          <div class="tab-panel" data-panel="address">
+            <form id="address-form" class="row">
+              <input id="address-input" type="search" placeholder="Street address, place, or lat, lon" autocomplete="street-address" required />
+              <button type="submit" class="primary">Search</button>
+            </form>
+            <label class="inline small">Search radius
+              <select id="radius">
+                <option value="40">40 m</option>
+                <option value="80" selected>80 m</option>
+                <option value="150">150 m</option>
+              </select>
+            </label>
+            <div id="geocode-results" class="results"></div>
+            <div id="address-status" class="status" aria-live="polite"></div>
+            <div id="building-list" class="building-list"></div>
+          </div>
+
+          <div class="tab-panel" data-panel="file" hidden>
+            <label class="drop" id="drop-zone">
+              <input id="file-input" type="file" accept=".glb,.gltf,.obj,.stl" />
+              <strong>Choose a 3D model</strong>
+              <span>GLB, glTF (single file), OBJ or STL — or drop it on the 3D view</span>
+            </label>
+            <div class="grid2">
+              <label>File units
+                <select id="file-unit">
+                  <option value="m">meters</option>
+                  <option value="cm">centimeters</option>
+                  <option value="mm">millimeters</option>
+                  <option value="ft">feet</option>
+                  <option value="in">inches</option>
+                </select>
+              </label>
+              <label>Up axis
+                <select id="file-up">
+                  <option value="y">Y up</option>
+                  <option value="z">Z up</option>
+                </select>
+              </label>
+            </div>
+            <div id="file-status" class="status" aria-live="polite"></div>
+          </div>
+
+          <div class="tab-panel" data-panel="template" hidden>
+            <div class="grid2">
+              <label>Width (m)<input id="t-width" type="number" min="1" step="0.5" value="8" /></label>
+              <label>Depth (m)<input id="t-depth" type="number" min="1" step="0.5" value="6" /></label>
+              <label>Wall height (m)<input id="t-wall" type="number" min="1" step="0.25" value="3" /></label>
+              <label>Roof pitch (°)<input id="t-pitch" type="number" min="5" max="70" step="1" value="40" /></label>
+            </div>
+            <label>Roof shape<select id="t-roof" class="roof-select"></select></label>
+          </div>
+        </section>
+
+        <section class="step" id="step-adjust" hidden>
+          <h2><span class="num">2</span> Check the shape</h2>
+          <p class="hint">Map data often lacks heights and roof shapes. Values marked <span class="badge">guess</span> were estimated — fix them if you know better.</p>
+          <div id="volume-list" class="volume-list"></div>
+        </section>
+
+        <section class="step" id="step-size" hidden>
+          <h2><span class="num" id="size-num">3</span> Choose the size</h2>
+          <div class="seg" id="unit-toggle">
+            <button data-unit="cm" class="active">cm</button>
+            <button data-unit="in">inches</button>
+          </div>
+          <label>Scale by
+            <select id="scale-mode">
+              <option value="longest">Longest side of the footprint</option>
+              <option value="height">Total height</option>
+              <option value="ratio">Scale ratio (1 : N)</option>
+            </select>
+          </label>
+          <label id="scale-value-label"><span id="scale-value-caption">Longest side</span>
+            <div class="row">
+              <input id="scale-value" type="range" min="5" max="80" step="0.5" value="25" />
+              <input id="scale-value-num" type="number" min="0.1" step="0.5" value="25" class="num-input" />
+            </div>
+          </label>
+          <table class="dims">
+            <thead><tr><th></th><th>Real</th><th>Gingerbread</th></tr></thead>
+            <tbody id="dims-body"></tbody>
+          </table>
+          <p class="small" id="ratio-line"></p>
+          <ul id="warnings" class="warnings"></ul>
+          <button id="download-stl" class="secondary">Download scaled model (STL)</button>
+        </section>
+
+        <section class="step upcoming">
+          <h2><span class="num">·</span> Coming next</h2>
+          <ul class="small">
+            <li><strong>Phase 2:</strong> detail level &amp; gingerbread piece analysis</li>
+            <li><strong>Phase 3:</strong> step-by-step instructions, measurements &amp; printable templates</li>
+            <li><strong>Phase 4:</strong> 3D-printable cookie cutters</li>
+          </ul>
+        </section>
+
+        <footer class="attribution" id="attribution"></footer>
+      </aside>
+
+      <main class="stage" id="stage">
+        <div class="empty" id="empty-state">
+          <div>
+            <div class="empty-icon">🏠</div>
+            <p>Search for an address, load a 3D model, or start from a simple house.</p>
+          </div>
+        </div>
+        <div class="stage-hint" id="stage-hint" hidden>Drag to orbit · scroll to zoom · right-drag to pan</div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
