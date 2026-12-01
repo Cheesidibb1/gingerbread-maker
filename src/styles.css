@@ -150,7 +150,7 @@ button:hover { filter: brightness(0.97); }
 }
 .stage canvas { display: block; }
 .stage.dragging { outline: 3px dashed var(--accent); outline-offset: -12px; }
-.viewer-labels { position: absolute; inset: 0; pointer-events: none; }
+.viewer-labels { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .dim-label {
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
   padding: 2px 6px; font-size: 0.78rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -192,6 +192,94 @@ input[type='range']#detail { width: 100%; margin-top: 6px; }
 .qty { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 0 6px; font-size: 0.72rem; margin-left: 4px; }
 .form-note { font-size: 0.78rem; margin-top: 4px; padding: 4px 6px; border-radius: 6px; background: var(--accent-soft); }
 .piece-warn { margin: 4px 0 0; padding-left: 16px; font-size: 0.76rem; color: var(--muted); }
+
+/* ---------- Phase 3: plan, assembly and instructions ---------- */
+.check-row { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.check-row input { accent-color: var(--accent); }
+button.wide { width: 100%; margin-top: 8px; }
+.stage-toolbar { max-width: calc(100% - 24px); overflow-x: auto; z-index: 4; }
+.seg button:disabled, .assembly-bar button:disabled { opacity: 0.35; cursor: default; }
+
+.assembly-bar {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2;
+  width: min(640px, calc(100% - 24px)); display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.15);
+}
+.assembly-bar > button { width: 40px; height: 40px; padding: 0; font-size: 1rem; }
+.asm-title { font-size: 0.95rem; }
+.assembly-bar p { margin: 4px 0 0; max-height: 4.6em; overflow-y: auto; }
+
+.doc-view {
+  position: absolute; inset: 0; z-index: 3; overflow-y: auto; background: var(--bg);
+  padding: 64px 24px 48px;
+}
+.doc-empty { text-align: center; color: var(--muted); margin-top: 20vh; }
+.doc { max-width: 860px; margin: 0 auto; line-height: 1.5; }
+.doc h1 { margin: 0; font-size: 1.7rem; letter-spacing: -0.01em; }
+.doc h2 { font-size: 1.2rem; margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.doc h3 { font-size: 1rem; margin: 16px 0 6px; }
+.doc p { margin: 6px 0; }
+.eyebrow { text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.72rem; color: var(--accent); font-weight: 700; margin: 0 0 4px !important; }
+.doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 20px 0 0; }
+.stats div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--panel); }
+.stats dt { font-size: 0.75rem; color: var(--muted); }
+.stats dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.doc-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.doc-table th, .doc-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.doc-table th { font-weight: 500; color: var(--muted); font-size: 0.78rem; }
+.doc-table .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.doc-table .thumb { width: 52px; }
+.pieces-table td:first-child { width: 40px; }
+.tag {
+  display: inline-block; min-width: 1.6em; text-align: center; font-weight: 700; font-size: 0.8rem;
+  background: var(--accent-soft); border-radius: 6px; padding: 0 5px;
+}
+.tag.big { font-size: 1rem; padding: 2px 8px; }
+.checklist { padding-left: 20px; }
+.checklist li { margin: 3px 0; }
+.sheets { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.sheet { margin: 0; }
+.sheet figcaption { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+.sheet-svg { display: block; max-width: 100%; height: auto; }
+.callout { background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; }
+.doc-steps { list-style: none; padding: 0; margin: 0; counter-reset: none; }
+.doc-step {
+  display: grid; grid-template-columns: 240px 1fr; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line);
+  break-inside: avoid;
+}
+.doc-step[data-kind='wait'] .step-img, .doc-step .step-img:not([src]) { visibility: hidden; height: 0; }
+.doc-step[data-kind='wait'] { grid-template-columns: 1fr; }
+.doc-step[data-kind='wait'] .step-img { display: none; }
+.step-img { width: 240px; border-radius: 8px; border: 1px solid var(--line); background: var(--stage-top); }
+.step-body h3 { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.step-num {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; flex: none;
+  background: var(--accent); color: var(--accent-ink); font-size: 0.85rem;
+}
+.tips { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .cols { grid-template-columns: 1fr; }
+  .doc-step { grid-template-columns: 1fr; }
+  .step-img { width: 100%; max-width: 360px; }
+  .doc-view { padding: 56px 16px 32px; }
+  .pieces-table .thumb { display: none; }
+}
+
+@media print {
+  @page { margin: 14mm; }
+  body { background: #fff; }
+  .sidebar, .stage-toolbar, .stage canvas, .viewer-labels, .stage-hint, .assembly-bar, .empty, .no-print { display: none !important; }
+  .app { display: block; height: auto; }
+  .stage { position: static; overflow: visible; background: none; height: auto !important; }
+  .doc-view { position: static; overflow: visible; padding: 0; background: #fff; color: #000; }
+  .doc { max-width: none; }
+  .doc h2 { break-after: avoid; }
+  .stats div, .tag { background: #fff; }
+}
 
 @media (max-width: 800px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 50vh auto; height: auto; }

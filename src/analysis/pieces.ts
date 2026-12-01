@@ -1,9 +1,11 @@
-import { minAreaRect, type Vec2 } from '../model/polygon';
+import { minAreaRect, signedArea, type Vec2 } from '../model/polygon';
+import { formatLen, type LenUnit } from '../model/scale';
 import type { DetailParams } from './detail';
 import { gbMmToRealM } from './detail';
 import { buildMesh, dot, len, norm, sub, type Mesh, type V3 } from './mesh';
 import { azimuthColumns, evenParts, findSurfaces, flatSurface, planarRegions, splitByAzimuth, type Surface, type SurfaceKind } from './segment';
 import { alignLongSide, mirrorX, unfoldGore, unfoldTriangles } from './unfold';
+import { computeJoints, type Joint } from './joints';
 
 export type CurveMode = 'formed' | 'faceted';
 export type PieceRole = 'base' | 'wall' | 'roof' | 'underside' | 'decoration';
@@ -14,6 +16,10 @@ export interface FormInfo {
   radiusCm: number;
   /** Cone: large end radius. */
   radius2Cm?: number;
+  /** Length of the curved part along the form's axis, cm. */
+  lengthCm: number;
+  /** Radius of the curved surface itself (outside of the gingerbread), cm. */
+  surfaceRadiusCm: number;
   /** Plain-language baking tip. */
   note: string;
 }
@@ -44,6 +50,25 @@ export interface Piece {
   /** Pieces with the same shape share a group; `quantity` is the group size. */
   shapeGroup: number;
   quantity: number;
+  /** Per triangle, its 2D corners in cm (same frame as `outer`). */
+  tri2d: Map<number, number[]>;
+  /**
+   * The outline to actually cut, after adjusting for the dough thickness at
+   * each joint (same frame as `outer`; equal to it when there's nothing to adjust).
+   */
+  cut: CutShape;
+  /** Lowest and highest point of the piece, meters (Y-up). */
+  yRange: [number, number];
+}
+
+export interface CutShape {
+  outer: Vec2[];
+  holes: Vec2[][];
+  areaCm2: number;
+  minX: number;
+  minY: number;
+  widthCm: number;
+  heightCm: number;
 }
 
 export interface CurvedSurfaceInfo {
@@ -61,12 +86,18 @@ export interface AnalysisOptions {
   curveOverrides?: Map<string, CurveMode>;
   thicknessCm: number;
   sheet: { widthCm: number; heightCm: number };
+  /** Shorten / extend edges so pieces of this thickness fit together (default true). */
+  compensate?: boolean;
 }
 
 export interface Analysis {
   mesh: Mesh;
   pieces: Piece[];
+  /** Where pieces meet, and which one overlaps the other. */
+  joints: Joint[];
   curved: CurvedSurfaceInfo[];
+  cmPerM: number;
+  thicknessCm: number;
   summary: {
     bakeCount: number;
     uniqueShapes: number;
@@ -142,8 +173,10 @@ export function analyzeModel(positions: ArrayLike<number>, opts: AnalysisOptions
   }
 
   nameAndGroup(pieces);
+  const joints = computeJoints(mesh, pieces, opts.thicknessCm, opts.compensate !== false);
+  regroupByCut(pieces);
   const bake = pieces.filter((p) => p.role !== 'decoration');
-  const doughAreaCm2 = bake.reduce((sum, p) => sum + p.areaCm2, 0);
+  const doughAreaCm2 = bake.reduce((sum, p) => sum + p.cut.areaCm2, 0);
   const sheetArea = opts.sheet.widthCm * opts.sheet.heightCm;
   const formedCount = bake.filter((p) => p.formed).length;
   const warnCount = bake.reduce((n, p) => n + p.warnings.length, 0);
@@ -153,7 +186,10 @@ export function analyzeModel(positions: ArrayLike<number>, opts: AnalysisOptions
   return {
     mesh,
     pieces,
+    joints,
     curved,
+    cmPerM: f,
+    thicknessCm: opts.thicknessCm,
     summary: {
       bakeCount: bake.length,
       uniqueShapes: new Set(bake.map((p) => p.shapeGroup)).size,
@@ -202,6 +238,14 @@ function makePiece(mesh: Mesh, s: Surface, tris: number[], formed: boolean, opts
   const toCm = (p: Vec2): Vec2 => [(p[0] - minX) * f, (p[1] - minYY) * f];
   const outer = u.outer.map(toCm);
   const holes = u.holes.map((h) => h.map(toCm));
+  const tri2d = new Map<number, number[]>();
+  for (const [t, v] of u.tri2d) tri2d.set(t, v.map((x, i) => (i % 2 === 0 ? (x - minX) * f : (x - minYY) * f)));
+  let yLo = Infinity, yHi = -Infinity;
+  for (const t of tris) for (let k = 0; k < 3; k++) {
+    const y = mesh.verts[mesh.tris[t * 3 + k] * 3 + 1];
+    yLo = Math.min(yLo, y);
+    yHi = Math.max(yHi, y);
+  }
   const widthCm = (maxX - minX) * f;
   const heightCm = (maxYY - minYY) * f;
   const areaCm2 = area * f * f;
@@ -221,15 +265,32 @@ function makePiece(mesh: Mesh, s: Surface, tris: number[], formed: boolean, opts
   const pitchDeg = role === 'roof' && !formed ? Math.acos(Math.min(1, Math.abs(normal[1]))) * DEG : undefined;
   let form: FormInfo | undefined;
   if (formed && s.radius) {
+    // The dough lies on the outside of the form, so the form is one dough
+    // thickness smaller than the finished surface.
+    const t0 = opts.thicknessCm;
     const r = s.radius * f;
+    let lo = Infinity, hi = -Infinity;
+    if (s.axis && s.center) {
+      for (const tri of tris) for (let k = 0; k < 3; k++) {
+        const v = mesh.tris[tri * 3 + k];
+        const h = (mesh.verts[v * 3] - s.center[0]) * s.axis[0] + (mesh.verts[v * 3 + 1] - s.center[1]) * s.axis[1] + (mesh.verts[v * 3 + 2] - s.center[2]) * s.axis[2];
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+    }
+    const lengthCm = Number.isFinite(lo) ? (hi - lo) * f : heightCm;
     if (s.kind === 'dome') {
-      form = { kind: 'bowl', radiusCm: r, note: `Bake over an oven-safe bowl or ball about ${(2 * r).toFixed(1)} cm across (outside of the bowl).` };
+      const rf = Math.max(0.5, r - t0);
+      form = { kind: 'bowl', radiusCm: rf, surfaceRadiusCm: r, lengthCm, note: '' };
     } else if (s.kind === 'cone') {
       const r2 = (s.radius2 ?? s.radius) * f;
-      form = { kind: 'cone', radiusCm: r, radius2Cm: r2, note: `Wrap a foil-covered paper cone (${(2 * r).toFixed(1)}–${(2 * r2).toFixed(1)} cm across) and bake the dough over it.` };
+      const rf1 = Math.max(0, r - t0), rf2 = Math.max(0.5, r2 - t0);
+      form = { kind: 'cone', radiusCm: rf1, radius2Cm: rf2, surfaceRadiusCm: r2, lengthCm, note: '' };
     } else {
-      form = { kind: 'cylinder', radiusCm: r, note: `Bake over a foil-wrapped can or rolling pin about ${(2 * r).toFixed(1)} cm across.` };
+      const rf = Math.max(0.5, r - t0);
+      form = { kind: 'cylinder', radiusCm: rf, surfaceRadiusCm: r, lengthCm, note: '' };
     }
+    form.note = formNote(form, 'cm');
   }
 
   const warnings: string[] = [];
@@ -243,7 +304,7 @@ function makePiece(mesh: Mesh, s: Surface, tris: number[], formed: boolean, opts
     if (role === 'wall' && heightCm > 30 * t) warnings.push('Tall, thin wall: add an inner brace (a strip of gingerbread) so it doesn\'t bow.');
     if (pitchDeg !== undefined && pitchDeg > 55) warnings.push(`Steep roof (${Math.round(pitchDeg)}°): prop it up while the icing sets.`);
     if (role === 'underside') warnings.push('Overhang: needs support (e.g. a can) until the icing hardens.');
-    if (form && form.radiusCm < 2.5) warnings.push('Tight curve: the dough may crack. Consider switching this surface to flat facets.');
+    if (form && form.surfaceRadiusCm < 2.5) warnings.push('Tight curve: the dough may crack. Consider switching this surface to flat facets.');
     if (u.distortion > 0.02) warnings.push(`Slightly stretched to lie flat (${(u.distortion * 100).toFixed(1)}%): trim to fit after baking.`);
   }
 
@@ -267,7 +328,29 @@ function makePiece(mesh: Mesh, s: Surface, tris: number[], formed: boolean, opts
     warnings,
     shapeGroup: -1,
     quantity: 1,
+    tri2d,
+    cut: cutShape(outer, holes),
+    yRange: [yLo, yHi],
   };
+}
+
+/** Plain-language tip on what to bake a curved piece over, in the given unit. */
+export function formNote(form: FormInfo, unit: LenUnit): string {
+  const d = 2 * form.radiusCm;
+  const across = formatLen(d, unit);
+  if (form.kind === 'bowl') return `Bake over the outside of an oven-safe bowl or ball about ${across} across.`;
+  if (form.kind === 'cone') return `Bake over a foil-covered card cone (${formatLen(2 * (form.radius2Cm ?? form.radiusCm), unit)} across at the wide end; pattern included with the templates).`;
+  const thing = d < 3 ? 'a wooden dowel' : d <= 7 ? 'a rolling pin or small can' : d <= 12 ? 'a can or jar' : d <= 32 ? 'a round cake tin or pot (on its side)' : 'a card tube';
+  return `Bake over ${thing}, foil-wrapped, about ${across} across.`;
+}
+
+/** Wrap an outline as a cut shape (computes area and bounds). */
+export function cutShape(outer: Vec2[], holes: Vec2[][]): CutShape {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of outer) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+  if (!outer.length) minX = minY = maxX = maxY = 0;
+  const areaCm2 = Math.abs(signedArea(outer)) - holes.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+  return { outer, holes, areaCm2, minX, minY, widthCm: maxX - minX, heightCm: maxY - minY };
 }
 
 const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
@@ -339,6 +422,43 @@ function nameAndGroup(pieces: Piece[]) {
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+const plural = (s: string) => (/(wall|slope|section|detail|roof|underside)$/i.test(s) ? `${s}s` : s);
+
+/**
+ * A name for a group of same-shaped pieces: "East & west walls",
+ * "Roof, north & south slopes", "Dome sections". A single piece keeps its name.
+ */
+export function groupLabel(ps: Piece[]): string {
+  if (ps.length === 1) return ps[0].name;
+  const bases = [...new Set(ps.map((p) => p.name.replace(/ \d+$/, '')))];
+  if (bases.length === 1) return plural(bases[0]);
+  const walls = bases.map((b) => b.match(/^([A-Z][a-z-]+) wall$/)?.[1]);
+  if (walls.every(Boolean)) return walls.length <= 3 ? `${cap(joinAnd(walls.map((w) => w!.toLowerCase())))} walls` : 'Walls';
+  const slopes = bases.map((b) => b.match(/^Roof, ([a-z-]+) slope$/)?.[1]);
+  if (slopes.every(Boolean)) return slopes.length <= 3 ? `Roof, ${joinAnd(slopes as string[])} slopes` : 'Roof slopes';
+  return plural(bases[0]);
+}
+
+const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} & ${xs[xs.length - 1]}`);
+
+/** Group pieces again by the outline that's actually cut (after thickness adjustments). */
+function regroupByCut(pieces: Piece[]) {
+  const reps: { p: Piece; edges: number[]; group: number }[] = [];
+  for (const p of pieces) {
+    const edges = edgeLengths(p.cut.outer);
+    const probe = { ...p, outer: p.cut.outer, areaCm2: p.cut.areaCm2, holes: p.cut.holes };
+    const match = reps.find((r) => sameShape(r.p, probe, r.edges, edges));
+    if (match) p.shapeGroup = match.group;
+    else {
+      p.shapeGroup = reps.length;
+      reps.push({ p: probe, edges, group: reps.length });
+    }
+  }
+  const size = new Map<number, number>();
+  for (const p of pieces) size.set(p.shapeGroup, (size.get(p.shapeGroup) ?? 0) + 1);
+  for (const p of pieces) p.quantity = size.get(p.shapeGroup)!;
+}
 
 /** Triangle positions (meters) for one piece, for display. */
 export function piecePositions(mesh: Mesh, tris: number[]): Float32Array {

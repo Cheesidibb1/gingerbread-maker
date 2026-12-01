@@ -30,7 +30,7 @@ The app is built in phases.
 | --- | --- | --- |
 | 1 | Address → OSM 3D building, 3D file import (GLB/glTF/OBJ/STL), simple house template, editing heights & roofs, scaling in cm/in, 3D preview, scaled STL export | ✅ done |
 | 2 | Detail level, gingerbread piece analysis (flat and **curved** pieces), buildability checks, piece list and exploded view | ✅ done |
-| 3 | Instructions & measurements (incl. flat templates for curved pieces and their baking forms): assembly order, piece list with dimensions, printable 1:1 templates (PDF/SVG), dough & icing estimates | planned |
+| 3 | Thickness compensation, assembly order with 3D step-through, printable instructions, 1:1 templates (PDF/SVG) incl. curved pieces and their baking forms, baking-sheet plan, dough & icing estimates | ✅ done |
 | 4 | Cookie cutters: 3D-printable STL cutters for each piece (or for windows/doors), with wall thickness & handle options | planned |
 
 ## Phase 1 features
@@ -74,7 +74,7 @@ The app is built in phases.
   - **Split into flat facets** instead, for each surface or for all of them.
 
   Long curved walls are cut into identical panels that fit your baking sheet.
-  OSM oof:shape values dome, onion, cone and ound (barrel) are now
+  OSM `roof:shape` values `dome`, `onion`, `cone` and `round` (barrel) are now
   built as real curves, and the Simple house can be a round tower.
 - **Buildability checks:** the piece doesn't fit the baking sheet, a piece is
   narrow or tiny (becomes an icing or candy detail), a steep roof needs
@@ -84,15 +84,60 @@ The app is built in phases.
 - **Views:** model, colored pieces, and exploded. Click a piece in 3D or in the
   list to highlight all copies of it.
 
+## Phase 3 features
+
+- **Thickness compensation.** Gingerbread has a thickness, so pieces can't all
+  be cut to the model's outside faces. At every joint the app decides which
+  piece overlaps and which tucks behind:
+  - the base carries the walls, and roofs rest on the walls;
+  - between two walls the bigger one runs full length. Identical walls go round
+    in a *pinwheel* (each covers its right-hand neighbor), so a square house
+    still has four identical walls;
+  - shallow joints such as roof ridges, hips and many-sided towers are cut back a
+    little on both sides (`t·tan(angle/2)`), leaving a small V-groove for icing;
+  - inside corners (an L-shaped house) are filled by extending one wall;
+  - smooth seams (panels of one curved surface, dome gores) are left alone.
+
+  The tucked piece is shortened by `t / sin(angle)` along that edge. Curved
+  forms are one dough thickness smaller than the finished surface. This can be
+  switched off.
+- **Assembly plan.** Base, then walls going round from neighbor to neighbor,
+  then overhangs, a drying pause, roofs from the lowest up, and decorating.
+  A piece is only placed once something below supports it, so upper floors wait
+  for the roof they stand on. Every piece gets a label (A, B1, B2…) that matches
+  its template. The **Assembly** view steps through the build in 3D, with the
+  newly added pieces highlighted.
+- **Instructions** (view in the app or print / save as PDF): finished size,
+  shopping list with a scaled construction-gingerbread and royal-icing recipe
+  (metric and US cups), tools and baking forms, a piece table, a baking-sheet
+  plan, baking time and temperature, and numbered assembly steps, each with a
+  3D picture.
+- **Templates (PDF)** at true size on A4 or US Letter, with a scale bar to
+  check the print. They show cut lines, the finished face (dashed) where the
+  thickness adjustment trims, edge lengths, a TOP arrow and how many to cut.
+  Pieces bigger than the paper are split over pages that overlap by a grey
+  strip.
+  - Curved pieces are printed flat, with a note on what to bake them over.
+  - Cone roofs come with a printable card-cone pattern.
+  - Round walls come with a size circle (or a quarter-circle gauge for a cake
+    tin), and a card tube for sizes nothing in the kitchen matches.
+  - Domes come with a bowl gauge.
+- **Templates (SVG)**: all templates at 1:1 on one sheet, for cutting machines
+  or large-format printing.
+
+The PDF writer is built in (vector paths and standard Helvetica, no
+dependencies).
+
 ## Project layout
 
 ```
 src/
-  analysis/       detail levels, simplification, mesh segmentation, curve detection, unfolding, pieces
+  analysis/       detail levels, simplification, mesh segmentation, curve detection, unfolding, pieces, joints
+  plan/           assembly order & steps, estimates, packing, template pages, SVG/PDF writer
   geo/            Nominatim + Overpass clients, OSM → building specs, projection
   model/          polygon math, roof/wall mesh builder, file import, scaling
   viewer/         three.js viewer (scene units = gingerbread centimeters)
-  ui/             piece list / summary rendering
+  ui/             piece list / summary rendering, instructions document
   main.ts         UI wiring
 tests/            vitest unit tests + an Overpass fixture
 ```

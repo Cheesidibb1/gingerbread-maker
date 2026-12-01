@@ -245,6 +245,38 @@ export class Viewer {
     this.controls.update();
   }
 
+  /**
+   * Render a still of the given items, framed on `box` (scene cm), and return
+   * it as a JPEG data URL. The camera is put back afterwards; the caller
+   * should restore its own scene with setScene().
+   */
+  snapshot(items: ViewerItem[], cmPerM: number, unit: LenUnit, box: THREE.Box3, w = 480, h = 320): string {
+    const pos = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    const near = this.camera.near, far = this.camera.far;
+    this.setScene(items, cmPerM, unit, this.lastFitKey, { showDims: false });
+    this.fit(box);
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    if (!src.width || !src.height) return '';
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#f3ebe0';
+    ctx.fillRect(0, 0, w, h);
+    const s = Math.min(w / src.width, h / src.height);
+    const dw = src.width * s, dh = src.height * s;
+    ctx.drawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    this.camera.position.copy(pos);
+    this.camera.near = near;
+    this.camera.far = far;
+    this.camera.updateProjectionMatrix();
+    this.controls.target.copy(target);
+    this.controls.update();
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+
   clear() {
     this.setScene([], 1, 'cm', '');
     if (this.grid) this.grid.visible = false;

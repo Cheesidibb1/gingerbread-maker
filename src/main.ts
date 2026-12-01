@@ -17,6 +17,11 @@ import { detailParams, gbMmToRealM } from './analysis/detail';
 import { analyzeModel, explodeDirection, piecePositions, type Analysis, type CurveMode } from './analysis/pieces';
 import { clusterSimplify, simplifySpecs } from './analysis/simplify';
 import { curvedListHtml, pieceColor, piecesListHtml, summaryHtml } from './ui/piecesPanel';
+import { buildPlan, type Plan } from './plan/assembly';
+import { estimate, fraction, type Estimate } from './plan/estimate';
+import { bakingSheets, buildTemplates, type SheetLayout } from './plan/templates';
+import { PAPER, pagesToPdf, pageToSvg } from './plan/draw';
+import { instructionsHtml } from './ui/instructions';
 
 // ---------- state ----------
 
@@ -43,7 +48,14 @@ const state = {
   curveOverrides: new Map<string, CurveMode>(),
   thicknessCm: 0.6,
   sheet: { widthCm: 40, heightCm: 30 },
-  view: 'pieces' as 'model' | 'pieces' | 'exploded',
+  view: 'pieces' as 'model' | 'pieces' | 'exploded' | 'assembly' | 'instructions',
+  compensate: true,
+  paper: 'a4' as keyof typeof PAPER,
+  plan: undefined as Plan | undefined,
+  estimate: undefined as Estimate | undefined,
+  sheets: undefined as SheetLayout | undefined,
+  assemblyStep: 0,
+  docKey: '',
   analysis: undefined as Analysis | undefined,
   pieceGeoms: [] as THREE.BufferGeometry[],
   selectedGroup: undefined as number | undefined,
@@ -356,6 +368,10 @@ $$('#unit-toggle button').forEach((b) =>
     if (unit === state.scale.unit) return;
     if (state.scale.mode !== 'ratio') state.scale.value = +fromCm(toCm(state.scale.value, state.scale.unit), unit).toFixed(2);
     state.scale.unit = unit;
+    if (!paperTouched) {
+      state.paper = unit === 'in' ? 'letter' : 'a4';
+      $<HTMLSelectElement>('#paper').value = state.paper;
+    }
     syncScaleInputs();
     syncPieceInputs();
     rebuild(false);
@@ -449,13 +465,19 @@ for (const [input, key] of [[sheetW, 'widthCm'], [sheetH, 'heightCm']] as const)
     scheduleAnalysis();
   });
 }
+$<HTMLInputElement>('#compensate').addEventListener('change', (e) => {
+  state.compensate = (e.target as HTMLInputElement).checked;
+  scheduleAnalysis();
+});
 $$('#view-toggle button').forEach((b) =>
-  b.addEventListener('click', () => {
-    state.view = b.dataset.view as typeof state.view;
-    $$('#view-toggle button').forEach((x) => x.classList.toggle('active', x === b));
-    renderView(false);
-  }),
+  b.addEventListener('click', () => setView(b.dataset.view as typeof state.view)),
 );
+
+function setView(view: typeof state.view) {
+  state.view = view;
+  $$('#view-toggle button').forEach((x) => x.classList.toggle('active', x.dataset.view === view));
+  renderView(false);
+}
 
 function selectPieceGroup(group: number | undefined, fromViewer = false) {
   state.selectedGroup = state.selectedGroup === group ? undefined : group;
@@ -518,6 +540,7 @@ function runAnalysis() {
       curveOverrides: state.curveOverrides,
       thicknessCm: state.thicknessCm,
       sheet: state.sheet,
+      compensate: state.compensate,
     });
   } catch (err) {
     console.error(err);
@@ -532,8 +555,179 @@ function runAnalysis() {
   });
   const groups = new Set(state.analysis?.pieces.map((p) => p.shapeGroup));
   state.selectedGroup = prevGroup !== undefined && groups.has(prevGroup) ? prevGroup : undefined;
+  updatePlan();
   renderPiecesPanel();
   renderView(false);
+}
+
+// ---------- instructions & templates ----------
+
+let paperTouched = false;
+$<HTMLSelectElement>('#paper').addEventListener('change', (e) => {
+  paperTouched = true;
+  state.paper = (e.target as HTMLSelectElement).value as keyof typeof PAPER;
+  state.docKey = '';
+  renderPlanPanel();
+  if (state.view === 'instructions') renderView(false);
+});
+
+function updatePlan() {
+  const a = state.analysis;
+  state.plan = a ? buildPlan(a) : undefined;
+  state.estimate = a ? estimate(a) : undefined;
+  state.sheets = a && state.plan ? bakingSheets(a, state.plan, state.sheet) : undefined;
+  state.docKey = '';
+  if (state.plan) state.assemblyStep = Math.max(0, Math.min(state.assemblyStep, state.plan.steps.length - 1));
+  renderPlanPanel();
+}
+
+function projectTitle(): string {
+  return state.source?.name || 'Gingerbread house';
+}
+
+function templates() {
+  return buildTemplates(state.analysis!, state.plan!, { unit: state.scale.unit, paper: state.paper, title: projectTitle() });
+}
+
+let templateCache: { key: string; pages: number; tiled: string[] } | undefined;
+function templateInfo() {
+  const key = `${state.docKey}:${state.paper}:${state.scale.unit}`;
+  if (!templateCache || templateCache.key !== key || !state.docKey) {
+    const t = templates();
+    if (!state.docKey) state.docKey = String(Date.now());
+    templateCache = { key: `${state.docKey}:${state.paper}:${state.scale.unit}`, pages: t.pages.length, tiled: t.tiledPieces };
+  }
+  return templateCache;
+}
+
+function renderPlanPanel() {
+  const a = state.analysis, e = state.estimate, plan = state.plan;
+  const section = $('#step-plan');
+  section.hidden = !a || !plan || !plan.order.length;
+  $('#plan-num').textContent = String(Number($('#pieces-num').textContent) + 1);
+  if (section.hidden || !a || !e || !plan) return;
+  const info = templateInfo();
+  const unit = state.scale.unit;
+  const weight = unit === 'in' ? `${(e.doughGrams / 453.6).toFixed(1)} lb` : `${(e.doughGrams / 1000).toFixed(2)} kg`;
+  const loads = state.sheets?.sheets.length ?? 0;
+  const items = [
+    `<strong>${weight}</strong> of dough (${fraction(e.doughBatches)} batch${e.doughBatches > 1 ? 'es' : ''}) and <strong>${fraction(e.icingBatches)}</strong> batch${e.icingBatches > 1 ? 'es' : ''} of royal icing`,
+    `<strong>${info.pages}</strong> template page${info.pages === 1 ? '' : 's'} (${PAPER[state.paper].label})${info.tiled.length ? `; ${info.tiled.join(', ')} span${info.tiled.length === 1 ? 's' : ''} several pages` : ''}`,
+    `<strong>${loads}</strong> baking sheet load${loads === 1 ? '' : 's'}, ${e.bakeMinutes[0]}–${e.bakeMinutes[1]} min at ${unit === 'in' ? `${e.bakeTempF} °F` : `${e.bakeTempC} °C`}`,
+    `<strong>${plan.steps.length}</strong> assembly steps`,
+  ];
+  $('#plan-summary').innerHTML = `<ul>${items.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+}
+
+function fileBase(): string {
+  return projectTitle().replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'gingerbread';
+}
+
+function saveBlob(name: string, blob: Blob) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
+$('#dl-pdf').addEventListener('click', () => {
+  if (!state.analysis || !state.plan) return;
+  const bytes = pagesToPdf(templates().pages, `${projectTitle()} - gingerbread templates`);
+  saveBlob(`${fileBase()}_templates_${state.paper}.pdf`, new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+});
+$('#dl-svg').addEventListener('click', () => {
+  if (!state.analysis || !state.plan) return;
+  saveBlob(`${fileBase()}_templates_1-1.svg`, new Blob([pageToSvg(templates().sheet)], { type: 'image/svg+xml' }));
+});
+$('#open-instructions').addEventListener('click', () => setView('instructions'));
+$('#asm-prev').addEventListener('click', () => stepAssembly(-1));
+$('#asm-next').addEventListener('click', () => stepAssembly(1));
+document.addEventListener('keydown', (e) => {
+  if (state.view !== 'assembly' || (e.target as HTMLElement).closest('input, select, textarea')) return;
+  if (e.key === 'ArrowRight') stepAssembly(1);
+  if (e.key === 'ArrowLeft') stepAssembly(-1);
+});
+
+function stepAssembly(d: number) {
+  if (!state.plan) return;
+  state.assemblyStep = Math.max(0, Math.min(state.plan.steps.length - 1, state.assemblyStep + d));
+  renderView(false);
+}
+
+/** Pieces visible after a given step, and the ones added in it. */
+function assemblyState(step: number): { shown: Set<number>; current: Set<number> } {
+  const plan = state.plan!;
+  const shown = new Set<number>();
+  for (let i = 0; i <= step; i++) plan.steps[i].add.forEach((x) => shown.add(x));
+  return { shown, current: new Set(plan.steps[step].add) };
+}
+
+function pieceItems(filter?: (i: number) => boolean, highlight?: (i: number) => boolean): ViewerItem[] {
+  const a = state.analysis!;
+  const items: ViewerItem[] = [];
+  a.pieces.forEach((p, i) => {
+    if (filter && !filter(i)) return;
+    items.push({
+      id: p.id, geometry: state.pieceGeoms[i], selected: true, pickable: true,
+      color: pieceColor(p, i), highlight: highlight ? highlight(i) : state.selectedGroup === p.shapeGroup,
+    });
+  });
+  return items;
+}
+
+function modelBoxCm(): THREE.Box3 {
+  const real = realDims()!;
+  const f = cmPerMeter(real, state.scale);
+  const bb = state.source!.geometry.boundingBox!.clone();
+  bb.min.multiplyScalar(f);
+  bb.max.multiplyScalar(f);
+  return bb;
+}
+
+function renderInstructions() {
+  const host = $('#doc-view');
+  const a = state.analysis, plan = state.plan, e = state.estimate, sheets = state.sheets;
+  const real = realDims();
+  if (!a || !plan || !e || !sheets || !real) {
+    host.innerHTML = '<p class="doc-empty">Working out the pieces…</p>';
+    delete host.dataset.key;
+    return;
+  }
+  const info = templateInfo(); // also makes sure docKey is set
+  const key = `${state.docKey}|${state.scale.unit}|${state.paper}`;
+  if (host.dataset.key === key) return;
+  const f = cmPerMeter(real, state.scale);
+  host.innerHTML = instructionsHtml({
+    title: projectTitle(),
+    analysis: a, plan, estimate: e, sheets,
+    sheetSize: state.sheet,
+    unit: state.scale.unit,
+    size: scaledDimensions(real, f),
+    ratio: ratioLabel(f),
+    templatePages: info.pages,
+    paperLabel: PAPER[state.paper].label,
+    attribution: state.source?.attribution ? 'Building data © OpenStreetMap contributors (ODbL).' : undefined,
+  });
+  host.dataset.key = key;
+  host.scrollTop = 0;
+  host.querySelector('[data-action="print"]')?.addEventListener('click', () => window.print());
+  // Pictures of each assembly step, rendered with the 3D viewer.
+  requestAnimationFrame(() => {
+    if (state.view !== 'instructions' || host.dataset.key !== key) return;
+    const v = getViewer();
+    const box = modelBoxCm();
+    host.querySelectorAll<HTMLImageElement>('img.step-img').forEach((img) => {
+      const k = Number(img.dataset.step);
+      if (!plan.steps[k]) return;
+      const { shown, current } = assemblyState(k);
+      const url = v.snapshot(pieceItems((i) => shown.has(i), (i) => current.has(i)), f, state.scale.unit, box);
+      if (url) img.src = url;
+    });
+    v.setScene(state.modelItems, f, state.scale.unit, state.fitKey);
+  });
 }
 
 // ---------- rebuild pipeline ----------
@@ -603,13 +797,18 @@ function rebuild(refit: boolean) {
   $('#view-toggle').hidden = !source;
   if (!source) {
     state.analysis = undefined;
+    updatePlan();
     renderPiecesPanel();
+    $('#doc-view').hidden = true;
+    $('#assembly-bar').hidden = true;
     viewer?.clear();
     return;
   }
   if (refit) {
     state.fitKey = `${state.mode}:${Date.now()}`;
     state.analysis = undefined; // don't show the previous model's pieces
+    state.assemblyStep = 0;
+    updatePlan();
   }
   renderView(false);
   scheduleAnalysis();
@@ -621,10 +820,34 @@ function renderView(refit: boolean) {
   if (refit) state.fitKey = `${state.mode}:${Date.now()}`;
   const f = cmPerMeter(real, state.scale);
   const a = state.analysis;
-  if (state.view === 'model' || !a || a.pieces.length !== state.pieceGeoms.length) {
+  const ready = !!a && a.pieces.length === state.pieceGeoms.length;
+  $('#doc-view').hidden = state.view !== 'instructions';
+  $('#assembly-bar').hidden = state.view !== 'assembly' || !ready || !state.plan;
+  $('#stage-hint').hidden = state.view === 'instructions' || state.view === 'assembly';
+  if (state.view === 'instructions') {
+    renderInstructions();
+    return;
+  }
+  if (state.view === 'model' || !ready) {
     getViewer().setScene(state.modelItems, f, state.scale.unit, state.fitKey);
     return;
   }
+  if (state.view === 'assembly' && state.plan) {
+    const plan = state.plan;
+    const k = Math.min(state.assemblyStep, plan.steps.length - 1);
+    const step = plan.steps[k];
+    const { shown, current } = assemblyState(k);
+    $('#asm-count').textContent = `Step ${k + 1} of ${plan.steps.length}`;
+    $('#asm-title').textContent = step.title;
+    $('#asm-text').textContent = step.text.join(' ');
+    $<HTMLButtonElement>('#asm-prev').disabled = k === 0;
+    $<HTMLButtonElement>('#asm-next').disabled = k === plan.steps.length - 1;
+    const items = pieceItems((i) => shown.has(i), (i) => current.has(i));
+    if (items.length) getViewer().setScene(items, f, state.scale.unit, state.fitKey, { showDims: false });
+    else getViewer().setScene(state.modelItems, f, state.scale.unit, state.fitKey);
+    return;
+  }
+  if (!a) return;
   const bb = state.source.geometry.boundingBox!; // computed by realDims()
   const center = bb.getCenter(new THREE.Vector3());
   const spread = state.view === 'exploded' ? bb.getSize(new THREE.Vector3()).length() * 0.18 : 0;

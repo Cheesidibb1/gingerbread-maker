@@ -1,4 +1,4 @@
-import type { Analysis, CurveMode, Piece, PieceRole } from '../analysis/pieces';
+import { formNote, groupLabel, type Analysis, type CurveMode, type Piece, type PieceRole } from '../analysis/pieces';
 import type { Vec2 } from '../model/polygon';
 import { formatLen, fromCm, type LenUnit } from '../model/scale';
 
@@ -85,14 +85,14 @@ export function piecesListHtml(a: Analysis, unit: LenUnit, selectedGroup: number
     const idx = a.pieces.indexOf(p);
     const color = pieceColor(p, idx);
     const names = ps.length > 1 ? `<div class="small muted">${esc(ps.map((x) => x.name).join(', '))}</div>` : '';
-    const dims = `${formatLen(p.widthCm, unit)} × ${formatLen(p.heightCm, unit)}`;
+    const dims = `${formatLen(p.cut.widthCm, unit)} × ${formatLen(p.cut.heightCm, unit)}`;
     const pitch = p.pitchDeg !== undefined ? ` · ${Math.round(p.pitchDeg)}° pitch` : '';
-    const form = p.form ? `<div class="form-note">${esc(p.form.note)}</div>` : '';
+    const form = p.form ? `<div class="form-note">${esc(formNote(p.form, unit))}</div>` : '';
     const warn = p.warnings.length ? `<ul class="piece-warn">${p.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : '';
     return `<button class="piece-card${selectedGroup === p.shapeGroup ? ' active' : ''}${p.role === 'decoration' ? ' deco' : ''}" data-group="${p.shapeGroup}">
-      ${outlineSvg(p, color)}
+      ${outlineSvg({ ...p, outer: p.cut.outer, holes: p.cut.holes, widthCm: p.cut.widthCm, heightCm: p.cut.heightCm }, color)}
       <div class="piece-info">
-        <div class="piece-name">${esc(ps.length > 1 ? p.name.replace(/ \d+$/, '') : p.name)}${ps.length > 1 ? ` <span class="qty">×${ps.length}</span>` : ''}</div>
+        <div class="piece-name">${esc(groupLabel(ps))}${ps.length > 1 ? ` <span class="qty">×${ps.length}</span>` : ''}</div>
         ${names}
         <div class="small">${dims} · ${surfaceLabel(p)}${pitch}</div>
         ${form}${warn}

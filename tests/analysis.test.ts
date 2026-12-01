@@ -79,7 +79,8 @@ describe('analyzeModel: curved parts', () => {
     expect(walls.length).toBe(2); // full ring → two half shells
     expect(walls[0].formed).toBe(true);
     expect(walls[0].form?.kind).toBe('cylinder');
-    expect(walls[0].form!.radiusCm).toBeCloseTo(3 * 2.5, 0);
+    expect(walls[0].form!.surfaceRadiusCm).toBeCloseTo(3 * 2.5, 0);
+    expect(walls[0].form!.radiusCm).toBeCloseTo(3 * 2.5 - 0.6, 0); // form = surface minus dough
     const total = walls.reduce((s, w) => s + w.widthCm, 0);
     const perimeter = 32 * 2 * 3 * Math.sin(Math.PI / 32) * 2.5;
     expect(total).toBeCloseTo(perimeter, 0);
@@ -109,7 +110,8 @@ describe('analyzeModel: curved parts', () => {
     const gores = a.pieces.filter((p) => p.surface === 'dome');
     expect(gores.length).toBeGreaterThanOrEqual(4);
     expect(gores[0].form?.kind).toBe('bowl');
-    expect(gores[0].form!.radiusCm).toBeCloseTo(3 * 2.5, 0);
+    expect(gores[0].form!.surfaceRadiusCm).toBeCloseTo(3 * 2.5, 0);
+    expect(gores[0].form!.radiusCm).toBeCloseTo(3 * 2.5 - 0.6, 0);
     // The drum below stays a separate cylinder.
     expect(a.curved.some((c) => c.kind === 'cylinder')).toBe(true);
   });

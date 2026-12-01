@@ -132,9 +132,25 @@
             <label>Sheet W (<span class="unit-len">cm</span>)<input id="sheet-w" type="number" min="5" step="1" value="40" /></label>
             <label>Sheet H (<span class="unit-len">cm</span>)<input id="sheet-h" type="number" min="5" step="1" value="30" /></label>
           </div>
+          <label class="check-row"><input type="checkbox" id="compensate" checked /> Adjust pieces for the dough thickness</label>
           <div id="pieces-summary" class="summary"></div>
           <div id="curved-list" class="curved-list"></div>
           <div id="pieces-list" class="pieces-list"></div>
+        </section>
+
+        <section class="step" id="step-plan" hidden>
+          <h2><span class="num" id="plan-num">5</span> Instructions &amp; templates</h2>
+          <div id="plan-summary" class="summary"></div>
+          <label class="inline small">Paper
+            <select id="paper">
+              <option value="a4">A4</option>
+              <option value="letter">US Letter</option>
+            </select>
+          </label>
+          <button class="primary wide" id="open-instructions">Open the instructions</button>
+          <button class="secondary" id="dl-pdf">Download templates (PDF, print at 100%)</button>
+          <button class="secondary" id="dl-svg">Download templates (SVG, 1:1 for cutting machines)</button>
+          <p class="hint">Step through the build in 3D with <strong>Assembly</strong> above the model.</p>
         </section>
 
         <section class="step upcoming">
@@ -158,7 +174,18 @@
           <button data-view="model">Model</button>
           <button data-view="pieces" class="active">Pieces</button>
           <button data-view="exploded">Exploded</button>
+          <button data-view="assembly">Assembly</button>
+          <button data-view="instructions">Instructions</button>
         </div>
+        <div class="assembly-bar" id="assembly-bar" hidden>
+          <button id="asm-prev" aria-label="Previous step">&#9664;</button>
+          <div class="asm-body">
+            <div class="asm-title"><span id="asm-count" class="muted small"></span> <strong id="asm-title"></strong></div>
+            <p id="asm-text" class="small"></p>
+          </div>
+          <button id="asm-next" aria-label="Next step">&#9654;</button>
+        </div>
+        <div class="doc-view" id="doc-view" hidden></div>
         <div class="stage-hint" id="stage-hint" hidden>Drag to orbit · scroll to zoom · right-drag to pan · click a piece</div>
       </main>
     </div>
