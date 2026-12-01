@@ -66,9 +66,15 @@
           </div>
 
           <div class="tab-panel" data-panel="template" hidden>
+            <label>Footprint
+              <select id="t-footprint">
+                <option value="rect">Rectangle</option>
+                <option value="round">Round (tower)</option>
+              </select>
+            </label>
             <div class="grid2">
-              <label>Width (m)<input id="t-width" type="number" min="1" step="0.5" value="8" /></label>
-              <label>Depth (m)<input id="t-depth" type="number" min="1" step="0.5" value="6" /></label>
+              <label><span id="t-width-label">Width (m)</span><input id="t-width" type="number" min="1" step="0.5" value="8" /></label>
+              <label id="t-depth-wrap">Depth (m)<input id="t-depth" type="number" min="1" step="0.5" value="6" /></label>
               <label>Wall height (m)<input id="t-wall" type="number" min="1" step="0.25" value="3" /></label>
               <label>Roof pitch (°)<input id="t-pitch" type="number" min="5" max="70" step="1" value="40" /></label>
             </div>
@@ -110,11 +116,30 @@
           <button id="download-stl" class="secondary">Download scaled model (STL)</button>
         </section>
 
+        <section class="step" id="step-pieces" hidden>
+          <h2><span class="num" id="pieces-num">4</span> Gingerbread pieces</h2>
+          <label>Detail <span id="detail-label" class="muted"></span>
+            <input id="detail" type="range" min="1" max="5" step="1" value="3" />
+          </label>
+          <label>Curved surfaces
+            <select id="curve-mode">
+              <option value="formed">Bake curved pieces over a form</option>
+              <option value="faceted">Split into flat facets</option>
+            </select>
+          </label>
+          <div class="grid3">
+            <label>Dough (<span class="unit-small">mm</span>)<input id="thickness" type="number" min="1" step="0.5" value="6" /></label>
+            <label>Sheet W (<span class="unit-len">cm</span>)<input id="sheet-w" type="number" min="5" step="1" value="40" /></label>
+            <label>Sheet H (<span class="unit-len">cm</span>)<input id="sheet-h" type="number" min="5" step="1" value="30" /></label>
+          </div>
+          <div id="pieces-summary" class="summary"></div>
+          <div id="curved-list" class="curved-list"></div>
+          <div id="pieces-list" class="pieces-list"></div>
+        </section>
+
         <section class="step upcoming">
           <h2><span class="num">·</span> Coming next</h2>
           <ul class="small">
-            <li><strong>Phase 2:</strong> detail level &amp; gingerbread piece analysis</li>
-            <li><strong>Phase 3:</strong> step-by-step instructions, measurements &amp; printable templates</li>
             <li><strong>Phase 4:</strong> 3D-printable cookie cutters</li>
           </ul>
         </section>
@@ -129,7 +154,12 @@
             <p>Search for an address, load a 3D model, or start from a simple house.</p>
           </div>
         </div>
-        <div class="stage-hint" id="stage-hint" hidden>Drag to orbit · scroll to zoom · right-drag to pan</div>
+        <div class="stage-toolbar seg" id="view-toggle" hidden>
+          <button data-view="model">Model</button>
+          <button data-view="pieces" class="active">Pieces</button>
+          <button data-view="exploded">Exploded</button>
+        </div>
+        <div class="stage-hint" id="stage-hint" hidden>Drag to orbit · scroll to zoom · right-drag to pan · click a piece</div>
       </main>
     </div>
     <script type="module" src="/src/main.ts"></script>

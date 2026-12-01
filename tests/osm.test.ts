@@ -35,7 +35,10 @@ describe('specFromTags', () => {
   it('maps exotic roof shapes', () => {
     expect(normalizeRoofShape('gambrel')).toBe('gabled');
     expect(normalizeRoofShape('mansard')).toBe('hipped');
-    expect(normalizeRoofShape('dome')).toBe('pyramidal');
+    expect(normalizeRoofShape('dome')).toBe('dome');
+    expect(normalizeRoofShape('onion')).toBe('dome');
+    expect(normalizeRoofShape('round')).toBe('round');
+    expect(normalizeRoofShape('cone')).toBe('cone');
     expect(normalizeRoofShape('weird')).toBeUndefined();
   });
 });

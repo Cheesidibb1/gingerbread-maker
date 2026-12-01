@@ -162,6 +162,36 @@ button:hover { filter: brightness(0.97); }
   background: color-mix(in srgb, var(--panel) 80%, transparent); padding: 4px 10px; border-radius: 999px; pointer-events: none;
   white-space: nowrap;
 }
+.stage-toolbar {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2;
+  background: var(--panel); box-shadow: 0 1px 4px rgb(0 0 0 / 0.12);
+}
+input[type='range']#detail { width: 100%; margin-top: 6px; }
+
+.summary { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 10px 0; font-size: 0.85rem; }
+.summary:empty { display: none; }
+.summary ul { margin: 4px 0 0; padding-left: 18px; }
+.summary li { margin: 2px 0; }
+.difficulty { font-size: 0.72rem; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #dff3e4; color: #1e6b34; }
+.difficulty[data-level='Moderate'] { background: var(--warn-bg); color: #8a5a00; }
+.difficulty[data-level='Challenging'] { background: #fde2df; color: #a1271b; }
+
+.curved-list:empty { display: none; }
+.curved-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; color: var(--ink); }
+.curved-row select { width: auto; margin: 0; }
+
+.pieces-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.piece-card {
+  display: grid; grid-template-columns: 72px 1fr; gap: 10px; align-items: start; text-align: left;
+  padding: 8px; border-radius: 10px; background: var(--panel); color: var(--ink);
+}
+.piece-card.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.piece-card.deco { opacity: 0.8; }
+.piece-svg { color: var(--ink); background: var(--bg); border-radius: 6px; }
+.piece-name { font-weight: 600; font-size: 0.9rem; }
+.qty { background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 0 6px; font-size: 0.72rem; margin-left: 4px; }
+.form-note { font-size: 0.78rem; margin-top: 4px; padding: 4px 6px; border-radius: 6px; background: var(--accent-soft); }
+.piece-warn { margin: 4px 0 0; padding-left: 16px; font-size: 0.76rem; color: var(--muted); }
 
 @media (max-width: 800px) {
   .app { grid-template-columns: 1fr; grid-template-rows: 50vh auto; height: auto; }

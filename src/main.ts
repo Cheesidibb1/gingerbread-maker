@@ -13,6 +13,10 @@ import {
 import { centeringOffset, DEFAULT_TEMPLATE, shiftSpecs, sourceFromBuildings, templateSpec, type TemplateParams } from './model/sources';
 import { ROOF_SHAPES, type BuildingSpec, type RoofShape, type SourceModel } from './model/types';
 import { Viewer, type ViewerItem } from './viewer/viewer';
+import { detailParams, gbMmToRealM } from './analysis/detail';
+import { analyzeModel, explodeDirection, piecePositions, type Analysis, type CurveMode } from './analysis/pieces';
+import { clusterSimplify, simplifySpecs } from './analysis/simplify';
+import { curvedListHtml, pieceColor, piecesListHtml, summaryHtml } from './ui/piecesPanel';
 
 // ---------- state ----------
 
@@ -33,6 +37,18 @@ const state = {
   scale: { ...DEFAULT_SCALE } as ScaleSettings,
   source: undefined as SourceModel | undefined,
   fitKey: '',
+  // pieces
+  detail: 3,
+  curveMode: 'formed' as CurveMode,
+  curveOverrides: new Map<string, CurveMode>(),
+  thicknessCm: 0.6,
+  sheet: { widthCm: 40, heightCm: 30 },
+  view: 'pieces' as 'model' | 'pieces' | 'exploded',
+  analysis: undefined as Analysis | undefined,
+  pieceGeoms: [] as THREE.BufferGeometry[],
+  selectedGroup: undefined as number | undefined,
+  listLimit: 30,
+  modelItems: [] as ViewerItem[],
 };
 
 // ---------- dom helpers ----------
@@ -52,7 +68,12 @@ let viewer: Viewer | undefined;
 function getViewer(): Viewer {
   if (!viewer) {
     viewer = new Viewer($('#stage'));
-    viewer.onPick = (id) => toggleGroup(id);
+    viewer.onPick = (id) => {
+      if (id.startsWith('piece-')) {
+        const p = state.analysis?.pieces.find((x) => x.id === id);
+        if (p) selectPieceGroup(p.shapeGroup, true);
+      } else toggleGroup(id);
+    };
   }
   return viewer;
 }
@@ -136,7 +157,7 @@ function toggleGroup(id: string) {
   if (state.selected.has(id)) {
     if (state.selected.size > 1) state.selected.delete(id);
   } else state.selected.add(id);
-  rebuild(false);
+  rebuild(true);
 }
 
 function renderBuildingList() {
@@ -206,13 +227,23 @@ stage.addEventListener('drop', (e) => {
 $<HTMLSelectElement>('#t-roof').innerHTML = roofOptions(state.template.roofShape);
 const templateInputs: [string, keyof TemplateParams][] = [
   ['#t-width', 'width'], ['#t-depth', 'depth'], ['#t-wall', 'wallHeight'], ['#t-pitch', 'pitch'], ['#t-roof', 'roofShape'],
+  ['#t-footprint', 'footprint'],
 ];
 for (const [sel, key] of templateInputs) {
   $(sel).addEventListener('input', (e) => {
     const v = (e.target as HTMLInputElement).value;
     if (key === 'roofShape') state.template.roofShape = v as RoofShape;
-    else if (Number(v) > 0) (state.template[key] as number) = Number(v);
-    rebuild(false);
+    else if (key === 'footprint') {
+      state.template.footprint = v as TemplateParams['footprint'];
+      const round = v === 'round';
+      $('#t-depth-wrap').hidden = round;
+      $('#t-width-label').textContent = round ? 'Diameter (m)' : 'Width (m)';
+      if (round && state.template.roofShape === 'gabled') {
+        state.template.roofShape = 'cone';
+        $<HTMLSelectElement>('#t-roof').value = 'cone';
+      }
+    } else if (Number(v) > 0) (state.template[key] as number) = Number(v);
+    rebuild(true);
   });
 }
 
@@ -326,6 +357,7 @@ $$('#unit-toggle button').forEach((b) =>
     if (state.scale.mode !== 'ratio') state.scale.value = +fromCm(toCm(state.scale.value, state.scale.unit), unit).toFixed(2);
     state.scale.unit = unit;
     syncScaleInputs();
+    syncPieceInputs();
     rebuild(false);
   }),
 );
@@ -374,36 +406,192 @@ $('#download-stl').addEventListener('click', () => {
   g.dispose();
 });
 
+// ---------- pieces settings ----------
+
+const detailInput = $<HTMLInputElement>('#detail');
+const thicknessInput = $<HTMLInputElement>('#thickness');
+const sheetW = $<HTMLInputElement>('#sheet-w');
+const sheetH = $<HTMLInputElement>('#sheet-h');
+
+function syncPieceInputs() {
+  const u = state.scale.unit;
+  detailInput.value = String(state.detail);
+  $('#detail-label').textContent = `· ${detailParams(state.detail).label}`;
+  $$('.unit-small').forEach((e) => (e.textContent = u === 'in' ? 'in' : 'mm'));
+  $$('.unit-len').forEach((e) => (e.textContent = u));
+  thicknessInput.step = u === 'in' ? '0.0625' : '0.5';
+  thicknessInput.value = u === 'in' ? String(+fromCm(state.thicknessCm, 'in').toFixed(3)) : String(+(state.thicknessCm * 10).toFixed(1));
+  sheetW.value = String(+fromCm(state.sheet.widthCm, u).toFixed(1));
+  sheetH.value = String(+fromCm(state.sheet.heightCm, u).toFixed(1));
+}
+
+detailInput.addEventListener('input', () => {
+  state.detail = Number(detailInput.value);
+  syncPieceInputs();
+  rebuild(false);
+});
+$<HTMLSelectElement>('#curve-mode').addEventListener('change', (e) => {
+  state.curveMode = (e.target as HTMLSelectElement).value as CurveMode;
+  state.curveOverrides.clear();
+  scheduleAnalysis();
+});
+thicknessInput.addEventListener('change', () => {
+  const v = Number(thicknessInput.value);
+  if (!(v > 0)) return;
+  state.thicknessCm = state.scale.unit === 'in' ? toCm(v, 'in') : v / 10;
+  scheduleAnalysis();
+});
+for (const [input, key] of [[sheetW, 'widthCm'], [sheetH, 'heightCm']] as const) {
+  input.addEventListener('change', () => {
+    const v = Number(input.value);
+    if (!(v > 0)) return;
+    state.sheet[key] = toCm(v, state.scale.unit);
+    scheduleAnalysis();
+  });
+}
+$$('#view-toggle button').forEach((b) =>
+  b.addEventListener('click', () => {
+    state.view = b.dataset.view as typeof state.view;
+    $$('#view-toggle button').forEach((x) => x.classList.toggle('active', x === b));
+    renderView(false);
+  }),
+);
+
+function selectPieceGroup(group: number | undefined, fromViewer = false) {
+  state.selectedGroup = state.selectedGroup === group ? undefined : group;
+  if (state.view === 'model' && group !== undefined) {
+    state.view = 'pieces';
+    $$('#view-toggle button').forEach((x) => x.classList.toggle('active', x.dataset.view === 'pieces'));
+  }
+  renderPiecesPanel();
+  renderView(false);
+  if (fromViewer && state.selectedGroup !== undefined) {
+    $(`.piece-card[data-group="${state.selectedGroup}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function renderPiecesPanel() {
+  const a = state.analysis;
+  const section = $('#step-pieces');
+  section.hidden = !a;
+  $('#pieces-num').textContent = String(Number($('#size-num').textContent) + 1);
+  if (!a) return;
+  const u = state.scale.unit;
+  $('#pieces-summary').innerHTML = summaryHtml(a, u);
+  $('#curved-list').innerHTML = curvedListHtml(a);
+  $('#pieces-list').innerHTML = piecesListHtml(a, u, state.selectedGroup, state.listLimit);
+  $$<HTMLSelectElement>('#curved-list select').forEach((sel) =>
+    sel.addEventListener('change', () => {
+      state.curveOverrides.set(sel.dataset.curve!, sel.value as CurveMode);
+      scheduleAnalysis();
+    }),
+  );
+  $$('#pieces-list .piece-card').forEach((card) =>
+    card.addEventListener('click', () => selectPieceGroup(Number(card.dataset.group))),
+  );
+  $('#pieces-more')?.addEventListener('click', () => {
+    state.listLimit = 1000;
+    renderPiecesPanel();
+  });
+}
+
+// ---------- analysis ----------
+
+let analysisTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleAnalysis() {
+  clearTimeout(analysisTimer);
+  analysisTimer = setTimeout(runAnalysis, 120);
+}
+
+function runAnalysis() {
+  const src = state.source;
+  const real = realDims();
+  if (!src || !real) return;
+  const f = cmPerMeter(real, state.scale);
+  if (!(f > 0)) return;
+  const prevGroup = state.selectedGroup;
+  try {
+    state.analysis = analyzeModel(src.geometry.attributes.position.array, {
+      detail: detailParams(state.detail),
+      cmPerM: f,
+      curveMode: state.curveMode,
+      curveOverrides: state.curveOverrides,
+      thicknessCm: state.thicknessCm,
+      sheet: state.sheet,
+    });
+  } catch (err) {
+    console.error(err);
+    state.analysis = undefined;
+  }
+  state.pieceGeoms.forEach((g) => g.dispose());
+  state.pieceGeoms = (state.analysis?.pieces ?? []).map((p) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(piecePositions(state.analysis!.mesh, p.tris), 3));
+    g.computeVertexNormals();
+    return g;
+  });
+  const groups = new Set(state.analysis?.pieces.map((p) => p.shapeGroup));
+  state.selectedGroup = prevGroup !== undefined && groups.has(prevGroup) ? prevGroup : undefined;
+  renderPiecesPanel();
+  renderView(false);
+}
+
 // ---------- rebuild pipeline ----------
+
+/** Footprint-based sources get simplified for the detail level before meshing. */
+function footprintSource(name: string, specs: BuildingSpec[], kind: 'osm' | 'template') {
+  const d = detailParams(state.detail);
+  const rough = sourceFromBuildings(name, specs, kind);
+  rough.geometry.computeBoundingBox();
+  const size = rough.geometry.boundingBox!.getSize(new THREE.Vector3());
+  rough.geometry.dispose();
+  const f = cmPerMeter({ width: size.x, depth: size.z, height: size.y }, state.scale);
+  const simplified = simplifySpecs(specs, gbMmToRealM(d.minFeatureMm, f));
+  return { source: sourceFromBuildings(name, simplified, kind, { curveSegments: d.curveSegments }), simplified };
+}
 
 function rebuild(refit: boolean) {
   const items: ViewerItem[] = [];
   let source: SourceModel | undefined;
+  const curve = { curveSegments: detailParams(state.detail).curveSegments };
 
   if (state.mode === 'address' && state.groups.length && state.selected.size) {
     const selectedSpecs = state.groups.filter((g) => state.selected.has(g.id)).flatMap(groupVolumes).map(applyOverride);
     const name = state.groups.find((g) => state.selected.has(g.id))!.label;
-    source = sourceFromBuildings(name, selectedSpecs, 'osm');
-    const o = centeringOffset(selectedSpecs);
+    const built = footprintSource(name, selectedSpecs, 'osm');
+    source = built.source;
+    const o = centeringOffset(built.simplified);
     const radius = Number($<HTMLSelectElement>('#radius').value);
     for (const g of state.groups) {
       if (g.distance > radius) continue;
-      const specs = shiftSpecs(groupVolumes(g).map(applyOverride), o.dx, o.dy, o.dz);
-      items.push({ id: g.id, geometry: buildBuildingsGeometry(specs), selected: state.selected.has(g.id) });
+      const selected = state.selected.has(g.id);
+      const vols = groupVolumes(g).map(applyOverride);
+      const specs = selected ? built.simplified.filter((s) => vols.some((v) => v.id === s.id)) : vols;
+      items.push({ id: g.id, geometry: buildBuildingsGeometry(shiftSpecs(specs, o.dx, o.dy, o.dz), curve), selected });
     }
     renderVolumeList(selectedSpecs);
   } else {
     renderVolumeList([]);
     if (state.mode === 'file' && state.file) {
       source = sourceFromFile(state.file);
+      source.geometry.computeBoundingBox();
+      const size = source.geometry.boundingBox!.getSize(new THREE.Vector3());
+      const f = cmPerMeter({ width: size.x, depth: size.z, height: size.y }, state.scale);
+      const cell = gbMmToRealM(detailParams(state.detail).minFeatureMm, f) * 0.5;
+      const simpler = clusterSimplify(source.geometry, cell);
+      if (simpler !== source.geometry && simpler.attributes.position.count > 0) {
+        source.geometry.dispose();
+        source = { ...source, geometry: simpler };
+      }
     } else if (state.mode === 'template') {
-      source = sourceFromBuildings('Simple house', [templateSpec(state.template)], 'template');
+      source = footprintSource(state.template.footprint === 'round' ? 'Round tower' : 'Simple house', [templateSpec(state.template)], 'template').source;
     }
     if (source) items.push({ id: 'model', geometry: source.geometry, selected: true });
   }
 
   state.source?.geometry.dispose();
   state.source = source;
+  state.modelItems = items;
   renderBuildingList();
   renderSize();
   $('#attribution').innerHTML = source?.attribution
@@ -412,17 +600,52 @@ function rebuild(refit: boolean) {
 
   $('#empty-state').hidden = !!source;
   $('#stage-hint').hidden = !source;
+  $('#view-toggle').hidden = !source;
   if (!source) {
+    state.analysis = undefined;
+    renderPiecesPanel();
     viewer?.clear();
     return;
   }
-  const real = realDims()!;
+  if (refit) {
+    state.fitKey = `${state.mode}:${Date.now()}`;
+    state.analysis = undefined; // don't show the previous model's pieces
+  }
+  renderView(false);
+  scheduleAnalysis();
+}
+
+function renderView(refit: boolean) {
+  const real = realDims();
+  if (!state.source || !real) return;
   if (refit) state.fitKey = `${state.mode}:${Date.now()}`;
-  getViewer().setScene(items, cmPerMeter(real, state.scale), state.scale.unit, state.fitKey);
+  const f = cmPerMeter(real, state.scale);
+  const a = state.analysis;
+  if (state.view === 'model' || !a || a.pieces.length !== state.pieceGeoms.length) {
+    getViewer().setScene(state.modelItems, f, state.scale.unit, state.fitKey);
+    return;
+  }
+  const bb = state.source.geometry.boundingBox!; // computed by realDims()
+  const center = bb.getCenter(new THREE.Vector3());
+  const spread = state.view === 'exploded' ? bb.getSize(new THREE.Vector3()).length() * 0.18 : 0;
+  const items: ViewerItem[] = a.pieces.map((p, i) => {
+    const dir = explodeDirection(p, [center.x, center.y, center.z]);
+    return {
+      id: p.id,
+      geometry: state.pieceGeoms[i],
+      selected: true,
+      pickable: true,
+      color: pieceColor(p, i),
+      highlight: state.selectedGroup === p.shapeGroup,
+      offset: spread ? [dir[0] * spread, dir[1] * spread, dir[2] * spread] : undefined,
+    };
+  });
+  getViewer().setScene(items, f, state.scale.unit, state.fitKey, { showDims: state.view !== 'exploded' });
 }
 
 syncScaleInputs();
+syncPieceInputs();
 rebuild(true);
 
 // Handy for automated checks and debugging from the console.
-(window as unknown as { gingerbread: unknown }).gingerbread = { state, rebuild };
+(window as unknown as { gingerbread: unknown }).gingerbread = { state, rebuild, runAnalysis };

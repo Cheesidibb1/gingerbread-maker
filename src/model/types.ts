@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { Vec2 } from './polygon';
 
-export const ROOF_SHAPES = ['flat', 'gabled', 'hipped', 'pyramidal', 'skillion'] as const;
+export const ROOF_SHAPES = ['flat', 'gabled', 'hipped', 'pyramidal', 'skillion', 'round', 'dome', 'cone'] as const;
 export type RoofShape = (typeof ROOF_SHAPES)[number];
 
 /**

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clipHalfPlane, dedupe, minAreaRect, signedArea, withWinding, type Vec2 } from './polygon';
+import { centroid, clipHalfPlane, dedupe, minAreaRect, signedArea, withWinding, type Vec2 } from './polygon';
 import type { BuildingSpec } from './types';
 
 /** Roof height above the eaves as a plane: h(x, y) = a*x + b*y + c. */
@@ -15,14 +15,25 @@ export function defaultRoofHeight(outer: Vec2[], shape: BuildingSpec['roofShape'
   const halfAcross = orientation === 'along' ? r.halfWidth : r.halfLength;
   if (shape === 'skillion') return 2 * r.halfWidth * Math.tan(15 * DEG);
   if (shape === 'pyramidal') return Math.min(r.halfWidth, r.halfLength) * Math.tan(DEFAULT_PITCH_DEG * DEG);
+  if (shape === 'round') return halfAcross * 0.6; // shallow barrel vault
+  if (shape === 'dome') return Math.min(r.halfWidth, r.halfLength); // hemisphere
+  if (shape === 'cone') return Math.min(r.halfWidth, r.halfLength) * 1.6; // spire-like
   return halfAcross * Math.tan(DEFAULT_PITCH_DEG * DEG);
 }
 
+/** Options that control how finely curves are tessellated. */
+export interface BuildOptions {
+  /** Facets across a barrel roof; a dome gets a third as many bands. */
+  curveSegments: number;
+}
+export const DEFAULT_BUILD_OPTIONS: BuildOptions = { curveSegments: 12 };
+
 /**
  * Describe the roof as the lower envelope (min) of a few planes. This handles
- * flat, skillion, gabled, hipped and pyramidal roofs on any footprint.
+ * flat, skillion, gabled, hipped and pyramidal roofs on any footprint, and
+ * barrel ("round") roofs: a concave curve is the min of its chord lines.
  */
-export function roofPlanes(spec: BuildingSpec): RoofPlane[] {
+export function roofPlanes(spec: BuildingSpec, curveSegments = DEFAULT_BUILD_OPTIONS.curveSegments): RoofPlane[] {
   const H = spec.roofHeight;
   if (spec.roofShape === 'flat' || H <= 0) return [{ a: 0, b: 0, c: 0 }];
   const r = minAreaRect(spec.outer);
@@ -78,6 +89,20 @@ export function roofPlanes(spec: BuildingSpec): RoofPlane[] {
         plane(-H / halfAlong, 0, H),
         plane(H / halfAlong, 0, H),
       ];
+    case 'round': {
+      // Elliptical barrel vault across the short side, approximated by n chords.
+      const n = Math.max(2, Math.round(curveSegments));
+      const hAt = (t: number) => H * Math.sqrt(Math.max(0, 1 - (t / halfAcross) ** 2));
+      const planes: RoofPlane[] = [];
+      for (let k = 0; k < n; k++) {
+        // Equal angles around the arc give equal-width facets.
+        const t0 = -halfAcross * Math.cos((Math.PI * k) / n);
+        const t1 = -halfAcross * Math.cos((Math.PI * (k + 1)) / n);
+        const m = (hAt(t1) - hAt(t0)) / (t1 - t0);
+        planes.push(plane(0, m, hAt(t0) - m * t0));
+      }
+      return planes;
+    }
     default:
       return [{ a: 0, b: 0, c: 0 }];
   }
@@ -138,15 +163,22 @@ function triangulate(contour: Vec2[], holes: Vec2[][] = []): [Vec2, Vec2, Vec2][
 }
 
 /** Build a closed, flat-shaded mesh for one building volume (three.js Y-up, meters). */
-export function buildBuildingPositions(spec: BuildingSpec): number[] {
+export function buildBuildingPositions(spec: BuildingSpec, opts: BuildOptions = DEFAULT_BUILD_OPTIONS): number[] {
   const sink = new TriangleSink();
   let outer = withWinding(dedupe(spec.outer), true);
   if (outer.length < 3) return [];
   // Roof planes with courtyards are hard to clip correctly; fall back to flat roofs there.
-  const effective: BuildingSpec = spec.holes.length && spec.roofShape !== 'flat'
+  let effective: BuildingSpec = spec.holes.length && spec.roofShape !== 'flat'
     ? { ...spec, roofShape: 'flat', roofHeight: 0 }
     : spec;
-  const planes = roofPlanes({ ...effective, outer });
+  // Domes and cones are lathed toward the centroid, which needs a star-shaped footprint.
+  const apex = centroid(outer);
+  let useLathe = (effective.roofShape === 'dome' || effective.roofShape === 'cone') && effective.roofHeight > 0;
+  if (useLathe && !isStarShaped(outer, apex)) {
+    effective = { ...effective, roofShape: 'pyramidal' };
+    useLathe = false;
+  }
+  const planes = useLathe ? [{ a: 0, b: 0, c: 0 }] : roofPlanes({ ...effective, outer }, opts.curveSegments);
   const holes = effective.holes.map((h) => withWinding(dedupe(h), false)).filter((h) => h.length >= 3);
   const base = spec.minHeight;
   const eave = Math.max(spec.eaveHeight, base + 0.01);
@@ -173,8 +205,10 @@ export function buildBuildingPositions(spec: BuildingSpec): number[] {
     sink.tri([a[0], a[1], base], [c[0], c[1], base], [b[0], b[1], base]);
   }
 
-  // Roof: one region per plane where that plane is the lowest.
-  if (planes.length === 1) {
+  // Roof: lathed dome/cone, or one region per plane where that plane is the lowest.
+  if (useLathe) {
+    latheRoof(sink, outer, apex, eave, effective.roofHeight, effective.roofShape === 'dome', opts.curveSegments);
+  } else if (planes.length === 1) {
     for (const [a, b, c] of triangulate(outer, subHoles)) {
       sink.tri([a[0], a[1], top(a)], [b[0], b[1], top(b)], [c[0], c[1], top(c)]);
     }
@@ -200,10 +234,49 @@ export function buildBuildingPositions(spec: BuildingSpec): number[] {
   return sink.positions;
 }
 
-export function buildBuildingsGeometry(specs: BuildingSpec[]): THREE.BufferGeometry {
+/** True if every edge of the CCW ring sees `c` strictly on its inner side. */
+export function isStarShaped(ring: Vec2[], c: Vec2): boolean {
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    if ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) <= 1e-9) return false;
+  }
+  return true;
+}
+
+/**
+ * Dome (quarter-ellipse profile) or cone over a footprint: each ring is the
+ * footprint scaled toward the apex point and raised.
+ */
+function latheRoof(sink: TriangleSink, ring: Vec2[], c: Vec2, eave: number, H: number, dome: boolean, segments: number) {
+  const bands = dome ? Math.max(2, Math.round(segments / 3)) : 1;
+  const at = (k: number): [number, number] => {
+    if (!dome) return [1 - k / bands, (H * k) / bands];
+    const phi = ((Math.PI / 2) * k) / bands;
+    return [Math.cos(phi), H * Math.sin(phi)];
+  };
+  const pt = (p: Vec2, rho: number, h: number): [number, number, number] =>
+    [c[0] + (p[0] - c[0]) * rho, c[1] + (p[1] - c[1]) * rho, eave + h];
+  for (let k = 0; k < bands; k++) {
+    const [r0, h0] = at(k);
+    const [r1, h1] = at(k + 1);
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % ring.length];
+      if (k === bands - 1) {
+        sink.tri(pt(p, r0, h0), pt(q, r0, h0), [c[0], c[1], eave + H]);
+      } else {
+        sink.tri(pt(p, r0, h0), pt(q, r0, h0), pt(q, r1, h1));
+        sink.tri(pt(p, r0, h0), pt(q, r1, h1), pt(p, r1, h1));
+      }
+    }
+  }
+}
+
+export function buildBuildingsGeometry(specs: BuildingSpec[], opts: BuildOptions = DEFAULT_BUILD_OPTIONS): THREE.BufferGeometry {
   const all: number[] = [];
   for (const s of specs) {
-    const pos = buildBuildingPositions(s);
+    const pos = buildBuildingPositions(s, opts);
     for (let i = 0; i < pos.length; i++) all.push(pos[i]);
   }
   const g = new THREE.BufferGeometry();

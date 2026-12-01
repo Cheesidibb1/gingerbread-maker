@@ -62,12 +62,18 @@ export function normalizeRoofShape(raw: string | undefined): RoofShape | undefin
   switch (raw?.toLowerCase()) {
     case undefined: return undefined;
     case 'flat': return 'flat';
-    case 'gabled': case 'gambrel': case 'saltbox': case 'side_half-hipped': case 'round':
+    case 'gabled': case 'gambrel': case 'saltbox': case 'side_half-hipped':
       return 'gabled';
     case 'hipped': case 'half-hipped': case 'mansard': case 'side_hipped':
       return 'hipped';
-    case 'pyramidal': case 'dome': case 'onion': case 'cone':
+    case 'pyramidal':
       return 'pyramidal';
+    case 'round': case 'barrel':
+      return 'round';
+    case 'dome': case 'onion': case 'half_dome':
+      return 'dome';
+    case 'cone': case 'conical':
+      return 'cone';
     case 'skillion': case 'lean_to': case 'monopitch':
       return 'skillion';
     default:

@@ -8,6 +8,14 @@ export interface ViewerItem {
   /** Real-world meters, Y-up. */
   geometry: THREE.BufferGeometry;
   selected: boolean;
+  /** Custom color (pieces view). */
+  color?: number;
+  /** Drawn with a glow (the piece picked in the list). */
+  highlight?: boolean;
+  /** Displacement in meters (exploded view). */
+  offset?: [number, number, number];
+  /** Always clickable, even when it's the only item. */
+  pickable?: boolean;
 }
 
 /**
@@ -38,6 +46,21 @@ export class Viewer {
     color: 0xd9a066, roughness: 1, transparent: true, opacity: 0.6, depthWrite: false, flatShading: true,
   });
   private readonly edgeMat = new THREE.LineBasicMaterial({ color: 0xfff8ee });
+  private readonly colorMats = new Map<string, THREE.MeshStandardMaterial>();
+
+  private colorMat(color: number, highlight: boolean): THREE.MeshStandardMaterial {
+    const key = `${color}:${highlight}`;
+    let m = this.colorMats.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({
+        color, roughness: 0.85, flatShading: true, side: THREE.DoubleSide,
+        emissive: highlight ? 0xffc04d : 0x000000, emissiveIntensity: highlight ? 0.55 : 0,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+      });
+      this.colorMats.set(key, m);
+    }
+    return m;
+  }
 
   onPick?: (id: string) => void;
 
@@ -53,7 +76,7 @@ export class Viewer {
     host.appendChild(this.labels.domElement);
 
     this.scene.background = null;
-    this.scene.add(new THREE.HemisphereLight(0xfff4e6, 0x4a3b30, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xfff4e6, 0x8a6f58, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.8);
     sun.position.set(0.6, 1, 0.4);
     this.scene.add(sun);
@@ -116,7 +139,7 @@ export class Viewer {
    * Show the model (and unselected neighbors as ghosts) at gingerbread scale.
    * @param cmPerM scale factor, centimeters of gingerbread per real meter
    */
-  setScene(items: ViewerItem[], cmPerM: number, unit: LenUnit, fitKey: string) {
+  setScene(items: ViewerItem[], cmPerM: number, unit: LenUnit, fitKey: string, opts: { showDims?: boolean } = {}) {
     for (const c of [...this.root.children, ...this.overlay.children]) {
       c.removeFromParent();
       c.traverse((o) => {
@@ -132,16 +155,21 @@ export class Viewer {
 
     const selectedBox = new THREE.Box3();
     for (const item of items) {
-      const mesh = new THREE.Mesh(item.geometry, item.selected ? this.solidMat : this.ghostMat);
+      const mat = item.color !== undefined ? this.colorMat(item.color, !!item.highlight) : item.selected ? this.solidMat : this.ghostMat;
+      const mesh = new THREE.Mesh(item.geometry, mat);
       mesh.userData = { id: item.id, selected: item.selected };
       mesh.renderOrder = item.selected ? 0 : 1;
+      if (item.offset) mesh.position.set(...item.offset);
       this.root.add(mesh);
-      if (items.length > 1) this.pickables.push(mesh);
+      if (items.length > 1 || item.pickable) this.pickables.push(mesh);
       if (item.selected) {
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(item.geometry, 25), this.edgeMat);
+        if (item.offset) edges.position.set(...item.offset);
         this.root.add(edges);
         item.geometry.computeBoundingBox();
-        selectedBox.union(item.geometry.boundingBox!);
+        const bb = item.geometry.boundingBox!.clone();
+        if (item.offset) bb.translate(new THREE.Vector3(...item.offset));
+        selectedBox.union(bb);
       }
     }
     if (selectedBox.isEmpty()) return;
@@ -149,7 +177,7 @@ export class Viewer {
     box.min.multiplyScalar(cmPerM);
     box.max.multiplyScalar(cmPerM);
     this.updateGrid(box, unit);
-    this.addDimensions(box, unit);
+    if (opts.showDims !== false) this.addDimensions(box, unit);
     if (fitKey !== this.lastFitKey) {
       this.lastFitKey = fitKey;
       this.fit(box);
