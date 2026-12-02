@@ -31,7 +31,7 @@ The app is built in phases.
 | 1 | Address → OSM 3D building, 3D file import (GLB/glTF/OBJ/STL), simple house template, editing heights & roofs, scaling in cm/in, 3D preview, scaled STL export | ✅ done |
 | 2 | Detail level, gingerbread piece analysis (flat and **curved** pieces), buildability checks, piece list and exploded view | ✅ done |
 | 3 | Thickness compensation, assembly order with 3D step-through, printable instructions, 1:1 templates (PDF/SVG) incl. curved pieces and their baking forms, baking-sheet plan, dough & icing estimates | ✅ done |
-| 4 | Cookie cutters: 3D-printable STL cutters for each piece (or for windows/doors), with wall thickness & handle options | planned |
+| 4 | Cookie cutters: 3D-printable STL cutters for each piece and for windows/doors, with blade thickness, height, handle and print-bed options, 3D preview, ZIP download | ✅ done |
 
 ## Phase 1 features
 
@@ -128,16 +128,45 @@ The app is built in phases.
 The PDF writer is built in (vector paths and standard Helvetica, no
 dependencies).
 
+## Phase 4 features
+
+- **A cookie cutter for every template.** Each shape gets one 3D-printable
+  cutter (with the number of pieces to cut with it), built from the same
+  thickness-adjusted outline as the paper template:
+  - the inside face of the blade *is* the cut line, so pieces come out the
+    template size. The blade, rim and bars all sit on the waste side;
+  - outside corners of the blade are rounded, inside corners stay sharp, and
+    gaps narrower than the rim are bridged over;
+  - openings inside a piece (a courtyard) get their own inner blade, held in
+    place by a bar across the top.
+- **Window & door cutters** scaled like the house from typical real sizes
+  (window 1.0 × 1.25 m, arched window, round window, door 1.0 × 2.1 m). They
+  are never made smaller than 1 cm, so they stay printable.
+- **Options:** blade thickness (default 1.2 mm, three perimeters on a 0.4 mm
+  nozzle), height (default dough thickness + 8 mm), handle (*Rim*, *Rim + bars*
+  across bigger cutters, or *Blade only*) and your printer's bed size.
+- **Print-ready STL files:** in millimeters, rim down, blade up, no supports
+  needed, and mirrored so the cutter matches the template once it's turned
+  over. Each cutter is turned (diagonally if needed) to fit the bed. Cutters
+  that don't fit are flagged, so you can use the paper template for those.
+  Each cutter shows its size and about how much filament it uses.
+- **Cutters view** shows them in 3D the way you hold them. Click one to find it
+  in the list.
+- **Download** one STL at a time, or all of them as a ZIP with a README
+  (cut list, print settings, how to use them, food-safety notes). The STL and
+  ZIP writers are built in.
+
 ## Project layout
 
 ```
 src/
   analysis/       detail levels, simplification, mesh segmentation, curve detection, unfolding, pieces, joints
   plan/           assembly order & steps, estimates, packing, template pages, SVG/PDF writer
+  cutters/        outline offsetting, cookie-cutter meshes, bed fitting, STL & ZIP writers
   geo/            Nominatim + Overpass clients, OSM → building specs, projection
   model/          polygon math, roof/wall mesh builder, file import, scaling
   viewer/         three.js viewer (scene units = gingerbread centimeters)
-  ui/             piece list / summary rendering, instructions document
+  ui/             piece list / summary rendering, instructions document, cutter list & README
   main.ts         UI wiring
 tests/            vitest unit tests + an Overpass fixture
 ```

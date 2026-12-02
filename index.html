@@ -153,11 +153,29 @@
           <p class="hint">Step through the build in 3D with <strong>Assembly</strong> above the model.</p>
         </section>
 
-        <section class="step upcoming">
-          <h2><span class="num">·</span> Coming next</h2>
-          <ul class="small">
-            <li><strong>Phase 4:</strong> 3D-printable cookie cutters</li>
-          </ul>
+        <section class="step" id="step-cutters" hidden>
+          <h2><span class="num" id="cutters-num">6</span> Cookie cutters (3D print)</h2>
+          <p class="hint">Optional: print a cutter for each template instead of cutting round paper. Sizes are in millimeters, like your slicer.</p>
+          <div class="grid3">
+            <label>Blade (mm)<input id="cut-wall" type="number" min="0.6" max="4" step="0.1" value="1.2" /></label>
+            <label>Height (mm)<input id="cut-height" type="number" min="5" max="40" step="1" placeholder="auto" /></label>
+            <label>Handle
+              <select id="cut-handle">
+                <option value="rim">Rim</option>
+                <option value="bars">Rim + bars</option>
+                <option value="none">Blade only</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid2">
+            <label>Print bed W (mm)<input id="bed-w" type="number" min="40" step="1" value="220" /></label>
+            <label>Print bed D (mm)<input id="bed-d" type="number" min="40" step="1" value="220" /></label>
+          </div>
+          <label class="check-row"><input type="checkbox" id="cut-openings" checked /> Window &amp; door cutters</label>
+          <div id="cutters-summary" class="summary"></div>
+          <button class="primary wide" id="dl-cutters">Download all cutters (ZIP of STL files)</button>
+          <p class="hint">See them in 3D with <strong>Cutters</strong> above the model. Cutters with openings get bars that hold the inner blades.</p>
+          <div id="cutters-list" class="pieces-list"></div>
         </section>
 
         <footer class="attribution" id="attribution"></footer>
@@ -175,6 +193,7 @@
           <button data-view="pieces" class="active">Pieces</button>
           <button data-view="exploded">Exploded</button>
           <button data-view="assembly">Assembly</button>
+          <button data-view="cutters">Cutters</button>
           <button data-view="instructions">Instructions</button>
         </div>
         <div class="assembly-bar" id="assembly-bar" hidden>
