@@ -62,9 +62,6 @@ body { margin: 0; background: var(--bg); }
   display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
   background: var(--accent); color: var(--accent-ink); font-size: 0.8rem;
 }
-.upcoming { opacity: 0.75; }
-.upcoming .num { background: var(--muted); }
-.upcoming ul { padding-left: 18px; margin: 0; }
 
 label { display: block; font-size: 0.85rem; color: var(--muted); margin: 8px 0; }
 label.inline { display: flex; align-items: center; gap: 8px; }
@@ -286,4 +283,12 @@ button.wide { width: 100%; margin-top: 8px; }
   .stage { order: -1; height: 50vh; position: sticky; top: 0; z-index: 1; }
   .sidebar { border-right: 0; padding: 16px; }
   .stage-hint { display: none; }
+}
+
+/* ---------- Phase 4: cookie cutters ---------- */
+.cutter-card { border: 1px solid var(--line); cursor: pointer; }
+.cutter-card.too-big { opacity: 0.75; }
+button.link-btn {
+  background: none; border: none; padding: 0; margin-top: 4px; color: var(--accent); font-size: 0.8rem;
+  font-weight: 600; text-decoration: underline; cursor: pointer;
 }

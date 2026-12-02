@@ -22,6 +22,12 @@ import { estimate, fraction, type Estimate } from './plan/estimate';
 import { bakingSheets, buildTemplates, type SheetLayout } from './plan/templates';
 import { PAPER, pagesToPdf, pageToSvg } from './plan/draw';
 import { instructionsHtml } from './ui/instructions';
+import {
+  buildCutter, defaultHeightMm, openingCutterSpecs, pieceCutterSpecs, type Cutter, type CutterOptions, type HandleStyle,
+} from './cutters/cutter';
+import { stlBinary, zipFiles } from './cutters/files';
+import { CUTTER_COLOR, cutterFileName, cuttersListHtml, cuttersReadme, cuttersSummaryHtml, OPENING_COLOR } from './ui/cuttersPanel';
+import { packShelves } from './plan/layout';
 
 // ---------- state ----------
 
@@ -48,7 +54,7 @@ const state = {
   curveOverrides: new Map<string, CurveMode>(),
   thicknessCm: 0.6,
   sheet: { widthCm: 40, heightCm: 30 },
-  view: 'pieces' as 'model' | 'pieces' | 'exploded' | 'assembly' | 'instructions',
+  view: 'pieces' as 'model' | 'pieces' | 'exploded' | 'assembly' | 'cutters' | 'instructions',
   compensate: true,
   paper: 'a4' as keyof typeof PAPER,
   plan: undefined as Plan | undefined,
@@ -61,6 +67,17 @@ const state = {
   selectedGroup: undefined as number | undefined,
   listLimit: 30,
   modelItems: [] as ViewerItem[],
+  // cookie cutters
+  cutter: {
+    wallMm: 1.2,
+    heightMm: undefined as number | undefined, // undefined: from the dough thickness
+    handle: 'rim' as HandleStyle,
+    bed: { widthMm: 220, depthMm: 220 },
+    openings: true,
+  },
+  cutters: undefined as Cutter[] | undefined,
+  cutterGeoms: new Map<string, THREE.BufferGeometry>(),
+  selectedCutter: undefined as string | undefined,
 };
 
 // ---------- dom helpers ----------
@@ -81,7 +98,8 @@ function getViewer(): Viewer {
   if (!viewer) {
     viewer = new Viewer($('#stage'));
     viewer.onPick = (id) => {
-      if (id.startsWith('piece-')) {
+      if (id.startsWith('cutter-')) selectCutter(id.slice(7), true);
+      else if (id.startsWith('piece-')) {
         const p = state.analysis?.pieces.find((x) => x.id === id);
         if (p) selectPieceGroup(p.shapeGroup, true);
       } else toggleGroup(id);
@@ -577,6 +595,7 @@ function updatePlan() {
   state.estimate = a ? estimate(a) : undefined;
   state.sheets = a && state.plan ? bakingSheets(a, state.plan, state.sheet) : undefined;
   state.docKey = '';
+  clearCutters();
   if (state.plan) state.assemblyStep = Math.max(0, Math.min(state.assemblyStep, state.plan.steps.length - 1));
   renderPlanPanel();
 }
@@ -605,6 +624,7 @@ function renderPlanPanel() {
   const section = $('#step-plan');
   section.hidden = !a || !plan || !plan.order.length;
   $('#plan-num').textContent = String(Number($('#pieces-num').textContent) + 1);
+  renderCuttersPanel();
   if (section.hidden || !a || !e || !plan) return;
   const info = templateInfo();
   const unit = state.scale.unit;
@@ -730,6 +750,166 @@ function renderInstructions() {
   });
 }
 
+// ---------- cookie cutters ----------
+
+function cutterOptions(): CutterOptions {
+  const c = state.cutter;
+  return { wallMm: c.wallMm, heightMm: c.heightMm ?? defaultHeightMm(state.thicknessCm), handle: c.handle, bed: c.bed };
+}
+
+function clearCutters() {
+  state.cutters = undefined;
+  state.cutterGeoms.forEach((g) => g.dispose());
+  state.cutterGeoms.clear();
+}
+
+/** Build the cutters for the current plan (cached until something changes). */
+function cutters(): Cutter[] {
+  const a = state.analysis, plan = state.plan;
+  if (!a || !plan) return [];
+  if (state.cutters) return state.cutters;
+  const specs = pieceCutterSpecs(a, plan);
+  if (state.cutter.openings) specs.push(...openingCutterSpecs(a.cmPerM));
+  const opts = cutterOptions();
+  const out: Cutter[] = [];
+  for (const spec of specs) {
+    try {
+      out.push(buildCutter(spec, opts));
+    } catch (err) {
+      console.warn(err);
+    }
+  }
+  state.cutters = out;
+  return out;
+}
+
+function cutterOptionsChanged() {
+  clearCutters();
+  renderCuttersPanel();
+  if (state.view === 'cutters') renderView(false);
+}
+
+function renderCuttersPanel() {
+  const section = $('#step-cutters');
+  section.hidden = $('#step-plan').hidden;
+  $('#cutters-num').textContent = String(Number($('#plan-num').textContent) + 1);
+  $<HTMLInputElement>('#cut-height').placeholder = `auto (${defaultHeightMm(state.thicknessCm)})`;
+  if (section.hidden) return;
+  const list = cutters();
+  $('#cutters-summary').innerHTML = cuttersSummaryHtml(list);
+  $('#cutters-list').innerHTML = cuttersListHtml(list, state.scale.unit, state.selectedCutter);
+  $$('#cutters-list .cutter-card').forEach((card) =>
+    card.addEventListener('click', () => selectCutter(card.dataset.cutter!)),
+  );
+  $$<HTMLButtonElement>('#cutters-list [data-dl]').forEach((b) =>
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const c = cutters().find((x) => x.spec.key === b.dataset.dl);
+      if (c) saveBlob(`${fileBase()}_${cutterFileName(c)}`, new Blob([stlBinary(c.triangles) as BlobPart], { type: 'model/stl' }));
+    }),
+  );
+}
+
+function selectCutter(key: string, fromViewer = false) {
+  state.selectedCutter = state.selectedCutter === key ? undefined : key;
+  if (!fromViewer && state.view !== 'cutters') {
+    setView('cutters');
+    renderCuttersPanel();
+    return;
+  }
+  renderCuttersPanel();
+  renderView(false);
+  if (fromViewer && state.selectedCutter) {
+    $(`.cutter-card[data-cutter="${CSS.escape(state.selectedCutter)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+/**
+ * The cutters laid out side by side, the way they're used: rim on top,
+ * blade down. Print coordinates are mm, Z up, mirrored; the viewer wants
+ * meters (it scales by cm per meter), Y up.
+ */
+function cutterItems(): ViewerItem[] {
+  const list = cutters();
+  const real = realDims();
+  if (!list.length || !real) return [];
+  const f = cmPerMeter(real, state.scale);
+  const toM = 1 / (10 * f);
+  const gap = 12;
+  const area = list.reduce((s, c) => s + (c.sizeMm[0] + gap) * (c.sizeMm[1] + gap), 0);
+  const rowW = Math.max(...list.map((c) => c.sizeMm[0]), Math.sqrt(area) * 1.4);
+  const packed = packShelves(list.map((c, id) => ({ id, w: c.sizeMm[0], h: c.sizeMm[1], canRotate: false })), rowW, 1e7, gap);
+  const totalW = Math.max(...packed.placed.map((p) => p.x + p.w));
+  const totalD = Math.max(...packed.placed.map((p) => p.y + p.h));
+  return packed.placed.map((pl) => {
+    const c = list[pl.id];
+    let g = state.cutterGeoms.get(c.spec.key);
+    if (!g) {
+      const t = c.triangles;
+      const pos = new Float32Array(t.length);
+      const H = c.sizeMm[2];
+      for (let i = 0; i < t.length; i += 3) {
+        // Turned over: (x, y, z) -> (x, H - z, y) in three.js axes.
+        pos[i] = t[i] * toM;
+        pos[i + 1] = (H - t[i + 2]) * toM;
+        pos[i + 2] = t[i + 1] * toM;
+      }
+      g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.computeVertexNormals();
+      state.cutterGeoms.set(c.spec.key, g);
+    }
+    const ox = (pl.x + pl.w / 2 - totalW / 2) * toM;
+    const oz = (pl.y + pl.h / 2 - totalD / 2) * toM;
+    return {
+      id: `cutter-${c.spec.key}`, geometry: g, selected: true, pickable: true,
+      color: c.spec.kind === 'opening' ? OPENING_COLOR : CUTTER_COLOR,
+      highlight: state.selectedCutter === c.spec.key,
+      offset: [ox, 0, oz] as [number, number, number],
+    };
+  });
+}
+
+$<HTMLInputElement>('#cut-wall').addEventListener('change', (e) => {
+  const v = Number((e.target as HTMLInputElement).value);
+  if (!(v > 0)) return;
+  state.cutter.wallMm = v;
+  cutterOptionsChanged();
+});
+$<HTMLInputElement>('#cut-height').addEventListener('change', (e) => {
+  const raw = (e.target as HTMLInputElement).value.trim();
+  const v = Number(raw);
+  state.cutter.heightMm = raw && v > 0 ? v : undefined;
+  cutterOptionsChanged();
+});
+$<HTMLSelectElement>('#cut-handle').addEventListener('change', (e) => {
+  state.cutter.handle = (e.target as HTMLSelectElement).value as HandleStyle;
+  cutterOptionsChanged();
+});
+for (const [id, key] of [['#bed-w', 'widthMm'], ['#bed-d', 'depthMm']] as const) {
+  $<HTMLInputElement>(id).addEventListener('change', (e) => {
+    const v = Number((e.target as HTMLInputElement).value);
+    if (!(v > 0)) return;
+    state.cutter.bed[key] = v;
+    cutterOptionsChanged();
+  });
+}
+$<HTMLInputElement>('#cut-openings').addEventListener('change', (e) => {
+  state.cutter.openings = (e.target as HTMLInputElement).checked;
+  cutterOptionsChanged();
+});
+$('#dl-cutters').addEventListener('click', () => {
+  const list = cutters();
+  if (!list.length) return;
+  const opts = cutterOptions();
+  const files = list.map((c) => ({ name: cutterFileName(c), data: stlBinary(c.triangles, `Gingerbread Maker cutter ${c.spec.label}`) }));
+  files.push({
+    name: 'README.txt',
+    data: new TextEncoder().encode(cuttersReadme(list, { ...opts, title: projectTitle(), unit: state.scale.unit, doughCm: state.thicknessCm })),
+  });
+  saveBlob(`${fileBase()}_cookie_cutters.zip`, new Blob([zipFiles(files) as BlobPart], { type: 'application/zip' }));
+});
+
 // ---------- rebuild pipeline ----------
 
 /** Footprint-based sources get simplified for the detail level before meshing. */
@@ -824,12 +1004,21 @@ function renderView(refit: boolean) {
   $('#doc-view').hidden = state.view !== 'instructions';
   $('#assembly-bar').hidden = state.view !== 'assembly' || !ready || !state.plan;
   $('#stage-hint').hidden = state.view === 'instructions' || state.view === 'assembly';
+  $('#stage-hint').textContent = state.view === 'cutters'
+    ? 'Cutters the way you use them (rim on top) · click one to find it in the list'
+    : 'Drag to orbit · scroll to zoom · right-drag to pan · click a piece';
   if (state.view === 'instructions') {
     renderInstructions();
     return;
   }
   if (state.view === 'model' || !ready) {
     getViewer().setScene(state.modelItems, f, state.scale.unit, state.fitKey);
+    return;
+  }
+  if (state.view === 'cutters') {
+    const items = cutterItems();
+    if (items.length) getViewer().setScene(items, f, state.scale.unit, `${state.fitKey}:cutters`, { showDims: false });
+    else getViewer().setScene(state.modelItems, f, state.scale.unit, state.fitKey);
     return;
   }
   if (state.view === 'assembly' && state.plan) {
